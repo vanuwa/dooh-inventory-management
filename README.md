@@ -149,7 +149,7 @@ needs to go in `.env` unless you want to point an environment somewhere else —
 either variable there and `make up` picks it up. The environment labels and hosts shown
 in the UI (header strip, login selector) are the defaults hardcoded in
 `frontend/src/constants/apiEnvironments.js`; overriding a base URL does not change
-them (see `TECH_DEBT.md`).
+them (see `docs/backlog/frontend-duplicates-environment-hosts.md`).
 
 **No extra credentials are needed.** The same `IMPROVE_CLIENT_ID` /
 `IMPROVE_CLIENT_SECRET` is valid against both instances, so the acceptance entry
