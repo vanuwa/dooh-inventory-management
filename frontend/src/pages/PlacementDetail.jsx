@@ -24,39 +24,39 @@ import {
 import { useCountries, useStates } from '../hooks/useGeoLookups.js'
 
 const SCREEN_FIELDS = [
-  ['ID',                  'id',                 false, undefined, false],
-  ['Publisher ID',        'publisher_id',        false, undefined, false],
-  ['Placement ID',        'placement_id',        false, undefined, false],
-  ['Placement Name',      'placement_name',      false, undefined, false],
-  ['Player ID',           'player_id',           true,  'text',   true],
-  ['Player Name',         'player_name',         true,  'text',   false],
-  ['Status',              'status',              true,  'text',   false],
-  ['Device ID',           'device_id',           true,  'text',   false],
-  ['Screen Image URL',    'screen_img_url',      true,  'text',   false],
-  ['Orientation',         'orientation',         true,  'text',   false],
-  ['Resolution Width',    'resolution_width',    true,  'number', true],
-  ['Resolution Height',   'resolution_height',   true,  'number', true],
-  ['Venue Type ID',       'venue_type_id',       true,  'number', true,  'venueTypeId'],
-  ['Venue Type Tax',      'venue_type_tax',      true,  'text',   true],
-  ['Latitude',            'lat',                 true,  'number', true],
-  ['Longitude',           'lon',                 true,  'number', true],
-  ['Country Code',        'country_code',        true,  'text',   true,  'countryCode'],
-  ['State Code',          'state_code',          true,  'text',   true,  'stateCode'],
-  ['Region',              'region',              true,  'text',   false],
-  ['City',                'city',                true,  'text',   true],
-  ['Zip',                 'zip',                 true,  'text',   false],
-  ['Street',              'street',              true,  'text',   false],
-  ['Street No.',          'street_number',       true,  'text',   false],
-  ['Width (cm)',          'width',               true,  'number', false],
-  ['Height (cm)',         'height',              true,  'number', false],
-  ['Min Duration (s)',    'min_duration',        true,  'number', false],
-  ['Max Duration (s)',    'max_duration',        true,  'number', false],
-  ['Avg Weekly Audience', 'avg_weekly_audience', true,  'number', false],
-  ['CPM',                 'cpm',                 true,  'number', true,  'pricePair'],
-  ['Currency Code',       'currency_code',       true,  'text',   true,  'pricePair'],
-  ['Allowed Content',     'allowed_content',     true,  'text',   true],
+  ['ID',                     'id',                          false, undefined, false],
+  ['Publisher ID',           'publisher_id',                false, undefined, false],
+  ['Placement ID',           'placement_id',                false, undefined, false],
+  ['Placement Name',         'placement_name',              false, undefined, false],
+  ['Player ID',              'player_id',                   true,  'text',   true],
+  ['Player Name',            'player_name',                 true,  'text',   false],
+  ['Status',                 'status',                      true,  'text',   false],
+  ['Device ID',              'device_id',                   true,  'text',   false],
+  ['Screen Image URL',       'screen_img_url',              true,  'text',   false],
+  ['Orientation',            'orientation',                 true,  'text',   false],
+  ['Resolution Width',       'resolution_width',            true,  'number', true],
+  ['Resolution Height',      'resolution_height',           true,  'number', true],
+  ['Venue Type ID',          'venue_type_id',               true,  'number', true,  'venueTypeId'],
+  ['Venue Type Tax',         'venue_type_tax',              true,  'text',   true],
+  ['Latitude',               'lat',                         true,  'number', true],
+  ['Longitude',              'lon',                         true,  'number', true],
+  ['Country Code',           'country_code',                true,  'text',   true,  'countryCode'],
+  ['State Code',             'state_code',                  true,  'text',   true,  'stateCode'],
+  ['Region',                 'region',                      true,  'text',   false],
+  ['City',                   'city',                        true,  'text',   true],
+  ['Zip',                    'zip',                         true,  'text',   false],
+  ['Street',                 'street',                      true,  'text',   false],
+  ['Street No.',             'street_number',               true,  'text',   false],
+  ['Width (cm)',             'width',                       true,  'number', false],
+  ['Height (cm)',            'height',                      true,  'number', false],
+  ['Min Duration (s)',       'min_duration',                true,  'number', false],
+  ['Max Duration (s)',       'max_duration',                true,  'number', false],
+  ['Avg Weekly Audience',    'avg_weekly_audience',         true,  'number', false],
+  ['CPM',                    'cpm',                         true,  'number', true,  'pricePair'],
+  ['Currency Code',          'currency_code',               true,  'text',   true,  'pricePair'],
+  ['Allowed Content',        'allowed_content',             true,  'text',   true],
   ['Multiplier Source Type', 'multiplier_source_type_name', false, undefined, false],
-  ['Multiplier Vendor',   'multiplier_vendor',   false, undefined, false],
+  ['Multiplier Vendor',      'multiplier_vendor',           false, undefined, false],
 ]
 
 const REQUIRED_FIELDS = new Set(
@@ -379,9 +379,11 @@ export default function PlacementDetail() {
         total = data.total ?? all.length
         p++
       }
-      const cols = SCREEN_CSV_COLUMNS
       const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
-      const csv = [cols.join(','), ...all.map(row => cols.map(c => esc(row[c])).join(','))].join('\n')
+      const csv = [
+        SCREEN_CSV_COLUMNS.join(','),
+        ...all.map(row => SCREEN_CSV_COLUMNS.map(c => esc(row[c])).join(',')),
+      ].join('\n')
       const now = new Date()
       const ts = now.getFullYear().toString() +
         String(now.getMonth() + 1).padStart(2, '0') +
@@ -431,14 +433,28 @@ export default function PlacementDetail() {
     setSaveError('')
   }
 
-  // the rules and the reasons for each live in `screenFormErrors` (utils/screenStatus.js)
-  function validateFields(values) {
-    return screenFormErrors(values, REQUIRED_FIELDS)
+  function clearFieldErrors(...keys) {
+    if (!keys.some(k => validationErrors[k])) return
+    setValidationErrors(prev => {
+      const n = { ...prev }
+      for (const k of keys) delete n[k]
+      return n
+    })
+  }
+
+  // A country change may clear the state (`stateCodeAfterCountryChange`); a cleared state no longer
+  // carries the mismatch it may have been flagged with, so its error goes with it.
+  function handleCountryChange(code, { typed = false } = {}) {
+    const stateCode = stateCodeAfterCountryChange(editValues.state_code, code, { typed })
+    setEditValues({ ...editValues, country_code: code, state_code: stateCode })
+    if (stateCode !== editValues.state_code) clearFieldErrors('country_code', 'state_code')
+    else clearFieldErrors('country_code')
   }
 
   async function handleCreate() {
     if (saveLoading) return
-    const errors = validateFields(editValues)
+    // the rules and the reasons for each live in `screenFormErrors` (utils/screenStatus.js)
+    const errors = screenFormErrors(editValues, REQUIRED_FIELDS)
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors)
       setSaveError(validationMessage(errors))
@@ -471,7 +487,7 @@ export default function PlacementDetail() {
 
   async function handleSave() {
     if (saveLoading) return
-    const errors = validateFields(editValues)
+    const errors = screenFormErrors(editValues, REQUIRED_FIELDS)
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors)
       setSaveError(validationMessage(errors))
@@ -839,20 +855,7 @@ export default function PlacementDetail() {
                               ? (field === 'country_code'
                                   ? <CountryCodeInput
                                       value={editValues.country_code}
-                                      onChange={(code, { typed = false } = {}) => {
-                                        const stateCode = stateCodeAfterCountryChange(editValues.state_code, code, { typed })
-                                        setEditValues(prev => ({ ...prev, country_code: code, state_code: stateCode }))
-                                        // a cleared state no longer carries the mismatch it may have been flagged with
-                                        const stateCleared = stateCode !== editValues.state_code
-                                        if (validationErrors[field] || (stateCleared && validationErrors.state_code)) {
-                                          setValidationErrors(prev => {
-                                            const n = { ...prev }
-                                            delete n[field]
-                                            if (stateCleared) delete n.state_code
-                                            return n
-                                          })
-                                        }
-                                      }}
+                                      onChange={handleCountryChange}
                                       style={validationErrors[field] ? s_editInputError : s.editInput}
                                     />
                                 : field === 'state_code'
@@ -861,7 +864,7 @@ export default function PlacementDetail() {
                                       countryCode={editValues.country_code}
                                       onChange={code => {
                                         setEditValues(prev => ({ ...prev, state_code: code }))
-                                        if (validationErrors[field]) setValidationErrors(prev => { const n = { ...prev }; delete n[field]; return n })
+                                        clearFieldErrors(field)
                                       }}
                                       style={validationErrors[field] ? s_editInputError : s.editInput}
                                     />
@@ -870,7 +873,7 @@ export default function PlacementDetail() {
                                       value={editValues[field] ?? ''}
                                       onChange={e => {
                                         setEditValues(prev => ({ ...prev, [field]: e.target.value }))
-                                        if (validationErrors[field]) setValidationErrors(prev => { const n = { ...prev }; delete n[field]; return n })
+                                        clearFieldErrors(field)
                                       }}
                                       style={validationErrors[field] ? s_editInputError : s.editInput}
                                     >
@@ -883,7 +886,7 @@ export default function PlacementDetail() {
                                       value={editValues[field] ?? ''}
                                       onChange={e => {
                                         setEditValues(prev => ({ ...prev, [field]: e.target.value }))
-                                        if (validationErrors[field]) setValidationErrors(prev => { const n = { ...prev }; delete n[field]; return n })
+                                        clearFieldErrors(field)
                                       }}
                                       style={validationErrors[field] ? s_editInputError : s.editInput}
                                       step={inputType === 'number' ? 'any' : undefined}

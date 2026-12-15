@@ -1,9 +1,11 @@
-// Everything this app decides about a DOOH screen's `status` lives here, as pure
-// functions: vitest runs in the node environment in this repo, so a rule inside a
-// component cannot be tested at all — a rule in this module can. The request-shaping
-// helpers below live here for the same reason: they are the parts of the delete and the
-// screens fetch whose regressions would otherwise be invisible. Rendering an upstream
-// error body is not a status decision and lives in `utils/formatApiError.js`.
+// Everything this app decides about a DOOH screen's `status`, and every rule for what a screen
+// write may carry, lives here as pure functions: vitest runs in the node environment in this repo,
+// so a rule inside a component cannot be tested at all — a rule in this module can. That covers the
+// request shaping of the screens fetch, the soft and hard delete and the edit dialog's Save, the
+// required-field and bound checks the delete dialog and the screen form share (with the form's own
+// `screenFormErrors` / `validationMessage`), and the CSV export's column order: each is a part
+// whose regressions would otherwise be invisible. Rendering an upstream error body is not a screen
+// rule and lives in `utils/formatApiError.js`.
 //
 // Visibility rule for the file: every named rule helper is exported and tested directly,
 // so which round a rule landed in is not visible in the export surface.
@@ -89,14 +91,14 @@ export function screenStatusBadge(status) {
 // stored string (`""` and `"   "` alike fail `@NotBlank`). Rows like that exist: the upstream
 // test suite has helpers that "simulate legacy/pre-existing data where the FK is null".
 //
-// `state_code` is the eleventh (SSP-1202), listed after `country_code` as the dialog shows it: required on every POST and PUT, but by
-// `PlacementDoohValidatorImpl` rather than the schema or a bean annotation, so its
-// `placement.dooh.state.code.required` *is* indexed (`dooh_settings[i].state_code`) and
-// `labelBatchErrors` could name the screen. It is pre-checked all the same, because the batch is
-// all-or-nothing: one legacy row without a state — the key is absent from its response, which our
-// proxy turns into "" — would still take every other ticked row down with it. A whitespace-only
-// value counts as missing upstream too. Such a row is repaired by picking a state in the edit
-// dialog, never by the permanent delete.
+// `state_code` is the eleventh (SSP-1202), listed after `country_code` as the dialog shows it:
+// required on every POST and PUT, but by `PlacementDoohValidatorImpl` rather than the schema or a
+// bean annotation, so its `placement.dooh.state.code.required` *is* indexed
+// (`dooh_settings[i].state_code`) and `labelBatchErrors` could name the screen. It is pre-checked
+// all the same, because the batch is all-or-nothing: one legacy row without a state — the key is
+// absent from its response, which our proxy turns into "" — would still take every other ticked row
+// down with it. A whitespace-only value counts as missing upstream too. Such a row is repaired by
+// picking a state in the edit dialog, never by the permanent delete.
 export const SOFT_DELETE_REQUIRED_FIELDS = [
   'player_id',
   'resolution_width',
@@ -171,7 +173,8 @@ export function missingCurrencyPair(screen) {
 // false) and is reported here too — the Go proxy types those four as numbers, so it cannot occur,
 // and upstream's Jackson would reject it just as flatly.
 //
-// Exported so the edit form's validation message quotes these values rather than a copy.
+// `validationMessage` below quotes these values rather than a copy; they are exported, like every
+// named rule, so the tests pin the same values.
 export const MAX_PLAYER_ID_LENGTH = 255
 export const LAT_BOUNDS = [-90, 90]
 export const LON_BOUNDS = [-180, 180]
@@ -239,7 +242,10 @@ export function partitionSoftDeletable(rows) {
 // would survive the filter below and raise `placement.dooh.publisher.id.mismatch` — killing
 // the whole all-or-nothing batch on precisely the rows a delete exists to clear. A merely
 // drifted, non-null value fails the same way. `placement_id` has the identical shape.
-export const PATH_OWNED_KEYS = ['publisher_id', 'placement_id']
+//
+// Module-private: it is one part of `NON_WRITTEN_KEYS`, the rule the write bodies apply and the
+// tests exercise.
+const PATH_OWNED_KEYS = ['publisher_id', 'placement_id']
 
 // Every key a write body — the soft delete's and the edit dialog's Save alike — leaves out. Each is
 // lossless to omit, for one of three reasons:
@@ -264,6 +270,11 @@ export const NON_WRITTEN_KEYS = [
   'placement_name',
   'multiplier_source_type_name',
 ]
+
+// The "empty" test of the write filters in `softDeleteBody` and `saveRow`. Deliberately NOT
+// `isBlank`: trimming would turn stored whitespace in a nullable, non-required column into a NULL
+// write, which is the very loss these filters avoid.
+const isEmptyValue = v => v == null || v === ''
 
 // Body for the soft delete: the selected rows, flipped to `status: 'deleted'`.
 //
@@ -295,11 +306,6 @@ export const NON_WRITTEN_KEYS = [
 // This shapes the body only; whether a row *can* be sent is `partitionSoftDeletable`.
 //
 // Never mutates its input — the caller's rows are the dialog's live selection snapshot.
-//
-// Deliberately NOT `isBlank`, here or in `saveRow`: trimming would turn stored whitespace in a
-// nullable, non-required column into a NULL write, which is the very loss this filter avoids.
-const isEmptyValue = v => v == null || v === ''
-
 export function softDeleteBody(screens) {
   const rows = screens.map(screen => {
     const row = Object.fromEntries(

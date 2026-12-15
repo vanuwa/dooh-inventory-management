@@ -362,14 +362,23 @@ function CountryFilter({ value, onChange, style }) {
 // reporting them: every change of `country` resets the page, rewrites the URL and refetches the
 // table and the map, and although the browser aborts the superseded fetches, the Go proxy and
 // upstream still run each of them to completion. `value` seeds the input once; the page never
-// changes `country` from outside while the fallback is shown.
+// changes `country` from outside while the fallback is shown. Its placeholder and title say the list
+// could not be loaded, as the screen form's fallback note does.
 function CountryTextFilter({ value, onChange, style }) {
   const [text, setText] = useState(value)
   const debounced = useDebounce(text, 300)
   useEffect(() => {
     if (debounced !== value) onChange(debounced)
   }, [debounced, value, onChange])
-  return <input style={style} placeholder="Country code (e.g. NL)" value={text} onChange={e => setText(e.target.value)} />
+  return (
+    <input
+      style={style}
+      placeholder="Country code (list unavailable)"
+      title="The country list could not be loaded — type the two-letter code (e.g. NL)."
+      value={text}
+      onChange={e => setText(e.target.value)}
+    />
+  )
 }
 
 const s = {
