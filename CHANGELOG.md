@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-15
+
+### Features
+- Screens now have a **State** (for example **NL-NH** for North Holland). It is required when creating or editing a screen, and **Region** is now filled in automatically from it, so the form no longer asks for Region
+- **Country** and **State** in the screen form are now picked from lists instead of typed in. The State list shows the states of the chosen country, and changing the country clears a state that belongs to another one. If a list cannot be loaded, the field goes back to a text box so the form still works
+- Screens can have a **Player Name**, shown and editable in the screen form
+- The screen details also show the screen's **Placement Name**, **Multiplier Source Type** and **Multiplier Vendor**
+- The Screens list has new **Player Name** and **State Code** columns, and a **State code** filter next to the status filter. The CSV download includes the new fields too
+- The **Country** filter on the DOOH Metadata page is now a list of countries instead of a text box. Links shared before this change still open with the same country selected
+- The screen form now checks the latest limits before saving: a **CPM** of at least **0.01**, an **average weekly audience** between **0** and **30,000,000**, and a **Player Name** of at most **255** characters
+
+### Bug Fixes
+- Creating a screen, saving changes to one and the default (soft) delete work again: the SSP now requires a State on every screen
+- Saving or deleting a screen no longer clears its Player Name, Multiplier Source Type or Multiplier Vendor
+
+### Known limitations
+- Older screens that have no State yet cannot be saved or deleted until one is picked in the screen's edit form. In the delete dialog such a screen is flagged as missing its State; untick it to delete the rest
+
 ## 2026-10-09
 
 ### Features
