@@ -76,22 +76,23 @@ export default function DoohMetadata() {
 
   const debouncedPublisherId = useDebounce(publisherId, 300)
 
-  // Skip the "reset page" effect on the very first render so a shared URL
-  // with page > 1 isn't immediately reset to 1.
-  const filtersReady = useRef(false)
+  // The filters the page number was last chosen for. Seeded with the initial
+  // values so a shared URL with page > 1 isn't immediately reset to 1.
+  const pageFilters = useRef({ country, publisherId: debouncedPublisherId })
 
   useEffect(() => {
     apiFetch('/user/details').then(r => r.json()).then(setUser).catch(() => {})
   }, [])
 
-  // Reset to page 1 when filters change (not on mount).
-  // Fix #5: return a cleanup that resets the ref so React StrictMode's
-  // mount→unmount→remount cycle doesn't fire setPage(1) on the second run.
+  // Reset to page 1 when filters change (not on mount). Compares against the
+  // previous values rather than a "first run" flag: a flag reset in a cleanup
+  // is also reset before every dependency-change re-run, so it never reached
+  // setPage(1). With values, a mount and React StrictMode's remount see
+  // unchanged filters and keep the page.
   useEffect(() => {
-    if (!filtersReady.current) {
-      filtersReady.current = true
-      return () => { filtersReady.current = false }
-    }
+    const prev = pageFilters.current
+    if (prev.country === country && prev.publisherId === debouncedPublisherId) return
+    pageFilters.current = { country, publisherId: debouncedPublisherId }
     setPage(1)
   }, [country, debouncedPublisherId])
 

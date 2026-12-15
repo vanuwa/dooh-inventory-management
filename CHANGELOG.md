@@ -14,6 +14,7 @@
 ### Bug Fixes
 - Creating a screen, saving changes to one and the default (soft) delete work again: the SSP now requires a State on every screen
 - Saving or deleting a screen no longer clears its Player Name
+- On the DOOH Metadata page, changing the **Country** or **Publisher ID** filter now goes back to page 1 instead of staying on the page you were on. A shared link that names a page still opens on that page
 
 ### Known limitations
 - Older screens that have no State yet cannot be saved or deleted until one is picked in the screen's edit form. In the delete dialog such a screen is flagged as missing its State; untick it to delete the rest
