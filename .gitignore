@@ -1,5 +1,4 @@
 .idea
-plans/
 .env*
 !.env.example
 frontend/node_modules/
