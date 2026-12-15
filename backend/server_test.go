@@ -246,6 +246,257 @@ func TestRefresh_UpstreamRejects_Returns401(t *testing.T) {
 	}
 }
 
+// postLogout sends POST /api/auth/logout with body, selecting env when it is not empty.
+func postLogout(t *testing.T, appURL, env, body string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, appURL+"/api/auth/logout", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if env != "" {
+		req.Header.Set(handlers.EnvHeader, env)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func TestLogout_RevokesAccessTokenWithClientCredentials(t *testing.T) {
+	revoked := 0
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/oauth/logout/": func(w http.ResponseWriter, r *http.Request) {
+			revoked++
+			if r.Method != http.MethodPost {
+				t.Errorf("method: want POST, got %s", r.Method)
+			}
+			if r.URL.Path != "/oauth/logout/mock-access-token" {
+				t.Errorf("path: want /oauth/logout/mock-access-token, got %s", r.URL.Path)
+			}
+			id, secret, ok := r.BasicAuth()
+			if !ok || id != "test-client-id" || secret != "test-client-secret" {
+				t.Errorf("basic auth: want test-client-id/test-client-secret, got %q/%q (ok=%v)", id, secret, ok)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		},
+		"/oauth/token": func(w http.ResponseWriter, _ *http.Request) {
+			t.Error("a live access token must be revoked directly, without a refresh")
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	resp := postLogout(t, app.URL, "", `{"access_token":"mock-access-token","refresh_token":"mock-refresh-token"}`)
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status: want 204, got %d", resp.StatusCode)
+	}
+	if revoked != 1 {
+		t.Errorf("upstream revocations: want 1, got %d", revoked)
+	}
+	if got := resp.Header.Get("Clear-Site-Data"); got != `"cache"` {
+		t.Errorf("Clear-Site-Data: want %q, got %q", `"cache"`, got)
+	}
+}
+
+// An expired access token is unknown upstream (404), which would leave its refresh token
+// alive. The proxy trades the refresh token for a fresh access token and revokes that.
+func TestLogout_ExpiredAccessTokenIsRevokedThroughTheRefreshToken(t *testing.T) {
+	var revoked []string
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/oauth/logout/": func(w http.ResponseWriter, r *http.Request) {
+			token := strings.TrimPrefix(r.URL.Path, "/oauth/logout/")
+			revoked = append(revoked, token)
+			if token == "expired-access-token" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		},
+		"/oauth/token": func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseForm(); err != nil {
+				t.Fatalf("parse form: %v", err)
+			}
+			if got := r.FormValue("grant_type"); got != "refresh_token" {
+				t.Errorf("grant_type: want refresh_token, got %q", got)
+			}
+			if got := r.FormValue("refresh_token"); got != "mock-refresh-token" {
+				t.Errorf("refresh_token: want mock-refresh-token, got %q", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(mockNewTokenBody))
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	resp := postLogout(t, app.URL, "", `{"access_token":"expired-access-token","refresh_token":"mock-refresh-token"}`)
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status: want 204, got %d", resp.StatusCode)
+	}
+	want := []string{"expired-access-token", "new-access-token"}
+	if !reflect.DeepEqual(revoked, want) {
+		t.Errorf("revoked: want %v, got %v", want, revoked)
+	}
+}
+
+// Both tokens already dead upstream: nothing is left to revoke, which is a success.
+func TestLogout_TokensUnknownUpstreamIsSuccess(t *testing.T) {
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/oauth/logout/": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		},
+		"/oauth/token": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	resp := postLogout(t, app.URL, "", `{"access_token":"gone","refresh_token":"gone-too"}`)
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status: want 204, got %d", resp.StatusCode)
+	}
+}
+
+func TestLogout_UpstreamFailureIs502(t *testing.T) {
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/oauth/logout/": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	resp := postLogout(t, app.URL, "", `{"access_token":"mock-access-token"}`)
+
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status: want 502, got %d", resp.StatusCode)
+	}
+}
+
+func TestLogout_NoTokensCallsNothing(t *testing.T) {
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/": func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("unexpected upstream call: %s %s", r.Method, r.URL.Path)
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	resp := postLogout(t, app.URL, "", `{}`)
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status: want 204, got %d", resp.StatusCode)
+	}
+}
+
+func TestLogout_InvalidBodyIs400(t *testing.T) {
+	app := appServer(t, "http://unused")
+
+	resp := postLogout(t, app.URL, "", `not json`)
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status: want 400, got %d", resp.StatusCode)
+	}
+}
+
+// The token is one path segment upstream; a value carrying / or ? must stay inside it.
+func TestLogout_EscapesTheTokenIntoOnePathSegment(t *testing.T) {
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/oauth/logout/": func(w http.ResponseWriter, r *http.Request) {
+			if got := r.URL.EscapedPath(); got != "/oauth/logout/a%2Fb%3Fc" {
+				t.Errorf("escaped path: want /oauth/logout/a%%2Fb%%3Fc, got %s", got)
+			}
+			if r.URL.RawQuery != "" {
+				t.Errorf("query: want none, got %q", r.URL.RawQuery)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	resp := postLogout(t, app.URL, "", `{"access_token":"a/b?c"}`)
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status: want 204, got %d", resp.StatusCode)
+	}
+}
+
+func TestLogout_RevokesOnTheSelectedEnvironment(t *testing.T) {
+	prod := mockUpstream(t, map[string]http.HandlerFunc{
+		"/": func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("production must not be called: %s %s", r.Method, r.URL.Path)
+		},
+	})
+	acceptance := mockUpstream(t, map[string]http.HandlerFunc{
+		"/oauth/logout/": func(w http.ResponseWriter, r *http.Request) {
+			id, secret, _ := r.BasicAuth()
+			if id != "acc-client-id" || secret != "acc-client-secret" {
+				t.Errorf("basic auth: want the acceptance client, got %q/%q", id, secret)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	app := appServerEnvs(t, prod.URL, acceptance.URL)
+
+	resp := postLogout(t, app.URL, config.EnvAcceptance, `{"access_token":"acc-token"}`)
+
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("status: want 204, got %d", resp.StatusCode)
+	}
+}
+
+// --- Caching ---
+
+// Every API response must say no-store: proxied data, token responses, the proxy's own
+// errors and preflights alike.
+func TestNoStore_EveryResponseIsUncacheable(t *testing.T) {
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/common/v1/user-details": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "max-age=600")
+			w.Write([]byte(mockUserBody))
+		},
+		"/oauth/token": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(mockTokenBody))
+		},
+	})
+	app := appServer(t, upstream.URL)
+
+	request := func(method, path, env, body string) *http.Request {
+		req, err := http.NewRequest(method, app.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Access-Token", "mock-access-token")
+		if env != "" {
+			req.Header.Set(handlers.EnvHeader, env)
+		}
+		return req
+	}
+	cases := map[string]*http.Request{
+		"proxied GET":         request(http.MethodGet, "/api/user/details", "", ""),
+		"login":               request(http.MethodPost, "/api/auth/login", "", `{"username":"u","password":"p"}`),
+		"unknown environment": request(http.MethodGet, "/api/user/details", "nowhere", ""),
+		"read-only refusal":   request(http.MethodPost, "/api/publishers", "", ""),
+		"preflight":           request(http.MethodOptions, "/api/user/details", "", ""),
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if got := resp.Header.Values("Cache-Control"); !reflect.DeepEqual(got, []string{"no-store"}) {
+				t.Errorf("Cache-Control: want [no-store], got %v (status %d)", got, resp.StatusCode)
+			}
+		})
+	}
+}
+
 // --- Proxy / user details ---
 
 func TestUserDetails_Success(t *testing.T) {

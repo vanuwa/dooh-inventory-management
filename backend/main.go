@@ -28,6 +28,7 @@ func newHandler(cfg *config.Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
 	mux.HandleFunc("POST /api/auth/refresh", authHandler.Refresh)
+	mux.HandleFunc("POST /api/auth/logout", authHandler.Logout)
 	mux.HandleFunc("GET /api/user/details", proxyHandler.UserDetails)
 	mux.HandleFunc("GET /api/publishers", publishersHandler.Publishers)
 	mux.HandleFunc("GET /api/publishers/{id}", publishersHandler.Publisher)
@@ -55,7 +56,19 @@ func newHandler(cfg *config.Config) http.Handler {
 	mux.HandleFunc("GET /api/lookup/countries", proxyHandler.Countries)
 	mux.HandleFunc("GET /api/lookup/states", proxyHandler.States)
 
-	return corsMiddleware(cfg.FrontendOrigin, apiEnvMiddleware(cfg, readOnlyMiddleware(mux)))
+	return noStoreMiddleware(corsMiddleware(cfg.FrontendOrigin, apiEnvMiddleware(cfg, readOnlyMiddleware(mux))))
+}
+
+// noStoreMiddleware marks every API response as not to be stored by any cache. They
+// carry login tokens, publisher users' names and emails and screen data. The bearer
+// token travels in X-Access-Token rather than Authorization, so a shared cache would not
+// hold back on its own, and Vary names only X-Api-Env. It is the outermost layer so that
+// error responses and preflights are covered too.
+func noStoreMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // apiEnvMiddleware rejects a request naming an environment that is not configured.
@@ -93,7 +106,7 @@ func readOnlyMiddleware(next http.Handler) http.Handler {
 // Add new entries here explicitly when registering write-capable routes.
 func writeAllowed(path string) bool {
 	switch path {
-	case "/api/auth/login", "/api/auth/refresh":
+	case "/api/auth/login", "/api/auth/refresh", "/api/auth/logout":
 		return true
 	}
 	for _, pfx := range []string{

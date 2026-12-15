@@ -43,8 +43,11 @@ Inventory management portal for DOOH operations, mostly read-only with a few exp
 2. Authenticated requests carry `X-Access-Token` plus `X-Api-Env`, the selected upstream environment (see `frontend/src/api.js` and **API environments** below).
 3. On a 401, the frontend calls `POST /api/auth/refresh` with the refresh token in the JSON body, stores the new tokens, and retries the original request once. Concurrent refreshes are deduplicated via a shared `pendingRefresh` promise. A failed refresh triggers logout.
 4. Login page uses raw `fetch` (not `apiFetch`) because tokens don't exist yet, so it sets `X-Api-Env` itself (`pages/Login.jsx`) from the environment its own selector displays.
+5. The header's **Logout** button calls `signOut()` (`context/AuthContext.jsx`), which ends the session in this browser for **every** environment, not just the selected one. For each environment holding tokens (`storedSessions()`) it fires `POST /api/auth/logout` with both tokens in the JSON body (`revokeSession` in `api.js`: raw `fetch` so a 401 cannot start a refresh, `keepalive` so it survives the navigation to `/login`, never awaited and never rejects), then `clearSignedInData()` removes the tokens and the recent-activity history of every environment; the `api_env` selection and the UI preferences stay. The proxy revokes upstream through `POST /oauth/logout/{accessToken}` with the OAuth client as HTTP Basic auth, which drops the access token *and* its refresh token and answers 404 for a token it no longer holds — so on a 404 `Logout` trades the refresh token for a fresh access token and revokes that, or a refresh token would outlive an expired access token. Both tokens unknown upstream is a 204 (nothing left to revoke); any other upstream answer is a 502, which the frontend ignores because the browser is cleared either way. The response also carries `Clear-Site-Data: "cache"`. The `logout(env)` that `api.js` calls after a failed refresh is unchanged: it only drops that environment's dead tokens and keeps the history.
 
 The upstream OAuth response has a non-standard shape — `{value, refreshToken: {value}}`. `handlers/auth.go` normalizes it to `{access_token, refresh_token}` for both login and refresh.
+
+**Every API response is `Cache-Control: no-store`** (`noStoreMiddleware`, the outermost layer in `main.go`, so the proxy's own errors and preflights carry it too). They hold tokens, publisher users' names and emails and screen data, and because the bearer token travels in `X-Access-Token` rather than `Authorization`, a shared cache would not hold back on its own. `writeProxyResponse` never copies an upstream `Cache-Control`, so nothing overrides it. `TestNoStore_EveryResponseIsUncacheable` guards it.
 
 ### Write Allowlist (mostly read-only)
 
@@ -56,7 +59,7 @@ The upstream OAuth response has a non-standard shape — `{value, refreshToken: 
 |---|---|
 | `main.go` | Server setup, route registration, CORS + `apiEnvMiddleware` (400 on an unknown `X-Api-Env`) + read-only middleware with `writeAllowed` allowlist |
 | `config/config.go` | Env var loading (`IMPROVE_*`, `FRONTEND_ORIGIN`, `PORT`); the `Environments` table (`map[name]Environment{BaseURL, ClientID, ClientSecret}`) and `Config.Env(name)` lookup |
-| `handlers/auth.go` | Login + refresh — OAuth password/refresh grants, normalizes token shape |
+| `handlers/auth.go` | Login, refresh and logout — OAuth password/refresh grants, normalizes token shape; `Logout` revokes upstream through `/oauth/logout/{accessToken}` |
 | `handlers/proxy.go` | Core `doRequest`, `writeJSON`, `writeProxyResponse` helpers used by all handlers; `EnvHeader` plus the `upstreamEnv` / `upstreamBaseURL` per-request resolvers |
 | `handlers/publishers.go` | Publishers list/detail, placements, users, DOOH settings (list/item/PUT/bulk DELETE), `resolveTotal` pagination helper |
 | `handlers/report.go` | Report preview, generation, and status polling for placements and publishers |
@@ -71,6 +74,7 @@ The upstream OAuth response has a non-standard shape — `{value, refreshToken: 
 ```
 POST /api/auth/login
 POST /api/auth/refresh
+POST /api/auth/logout                                                ← revoke the tokens upstream (body: {access_token, refresh_token})
 GET  /api/user/details
 GET  /api/publishers?page&limit&search&active
 GET  /api/publishers/{id}
@@ -99,8 +103,8 @@ Every route accepts the optional `X-Api-Env` header (`production` | `acceptance`
 | Path | Purpose |
 |---|---|
 | `App.jsx` | Router + `AuthProvider`; catch-all redirects to `/recent` (landing page) |
-| `context/AuthContext.jsx` | Auth state, environment-scoped localStorage sync, login/logout, `apiEnv` + `selectApiEnv`/`switchApiEnv` |
-| `api.js` | Fetch wrapper: attaches `X-Access-Token` + `X-Api-Env`, reads/writes tokens under environment-scoped keys, client-driven refresh + retry on 401 |
+| `context/AuthContext.jsx` | Auth state, environment-scoped localStorage sync, login, `logout(env)` (drop one environment's dead tokens) and `signOut()` (the Logout button: revoke and clear every environment), `apiEnv` + `selectApiEnv`/`switchApiEnv` |
+| `api.js` | Fetch wrapper: attaches `X-Access-Token` + `X-Api-Env`, reads/writes tokens under environment-scoped keys, client-driven refresh + retry on 401, `revokeSession` (best-effort upstream revocation on sign-out) |
 | `pages/RecentActivity.jsx` | Landing page — localStorage-backed visit history with color-coded page-type badges |
 | `pages/Publishers.jsx` | Paginated/searchable publishers table |
 | `pages/PublisherDetail.jsx` | Tabs: Placements, Bulk Upload Jobs, Users, Reporting |
@@ -122,7 +126,7 @@ Every route accepts the optional `X-Api-Env` header (`production` | `acceptance`
 | `utils/screenStatus.js` | Every screen-`status` decision and every screen write/validation rule as pure functions: `SCREEN_STATUS_OPTIONS`, `screenStatusBadge`, `softDeleteBody`, `saveRow`, `NON_WRITTEN_KEYS`, `partitionSoftDeletable`, `playerNameTooLong`, the screen form's `screenFormErrors` / `validationMessage`, and the CSV's `SCREEN_CSV_COLUMNS` |
 | `utils/geoLookups.js` | Pure helpers for the Country/State pickers: `statesPath`, `lookupCacheKey`, `canonicalCountryCode`, `canonicalStateCode`, `countrySelectOptions`, `stateSelectOptions`, `stateMatchesCountry`, `stateCodeAfterCountryChange`, `isCountryCodeComplete`, `isStateCodeWellFormed`; covered by `utils/geoLookups.test.js` |
 | `utils/lookupCache.js` | The promise cache (`cachedLoad`) and response check (`fetchList`) behind `hooks/useGeoLookups.js`, lifted out so their eviction rules are tested (`utils/lookupCache.test.js`) |
-| `constants/apiEnvironments.js`, `utils/apiEnvironment.js` | Environment table (`API_ENVIRONMENTS`, `DEFAULT_API_ENV`) and its pure helpers (`isKnownApiEnv`, `scopedKey`, `apiEnvHost`, `apiEnvBanner`, `readApiEnv`, `writeApiEnv`, `readScoped`, `writeScoped`, `removeScoped`, `migrateLegacyKeys`) |
+| `constants/apiEnvironments.js`, `utils/apiEnvironment.js` | Environment table (`API_ENVIRONMENTS`, `DEFAULT_API_ENV`) and its pure helpers (`isKnownApiEnv`, `scopedKey`, `apiEnvHost`, `apiEnvBanner`, `readApiEnv`, `writeApiEnv`, `readScoped`, `writeScoped`, `removeScoped`, `migrateLegacyKeys`, and for sign-out `storedSessions` and `clearSignedInData`) |
 
 ### Key Implementation Details
 

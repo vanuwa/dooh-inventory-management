@@ -113,6 +113,31 @@ export function removeScoped(key, env, storage = defaultStorage()) {
   }
 }
 
+// Every environment's stored session, for the user's own sign-out to revoke upstream.
+// An environment with neither token is left out: there is nothing of it to revoke.
+export function storedSessions(storage = defaultStorage()) {
+  return API_ENVIRONMENTS
+    .map(({ name }) => ({
+      env: name,
+      accessToken: readScoped(ACCESS_TOKEN_KEY, name, storage),
+      refreshToken: readScoped(REFRESH_TOKEN_KEY, name, storage),
+    }))
+    .filter(session => session.accessToken || session.refreshToken)
+}
+
+// What signing in leaves in this browser: the tokens, and the recent-activity history,
+// which names the publishers and placements visited. Cleared for every environment on
+// sign-out, so the next person at a shared browser finds neither a live session in the
+// other environment nor a record of what was browsed. The environment selection and the
+// UI preferences are not tied to a user and stay.
+const SIGNED_IN_KEYS = [ACCESS_TOKEN_KEY, REFRESH_TOKEN_KEY, RECENT_ACTIVITY_KEY]
+
+export function clearSignedInData(storage = defaultStorage()) {
+  for (const { name } of API_ENVIRONMENTS) {
+    for (const key of SIGNED_IN_KEYS) removeScoped(key, name, storage)
+  }
+}
+
 // Moves pre-switcher unscoped keys to ':production' so the change does not log
 // anyone out. Idempotent: an already-scoped value is never overwritten, and the
 // legacy key is removed either way so the migration cannot run twice.

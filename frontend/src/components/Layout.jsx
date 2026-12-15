@@ -17,7 +17,7 @@ function UserAvatar() {
 }
 
 export default function Layout({ user, children }) {
-  const { logout, apiEnv, switchApiEnv } = useAuth()
+  const { signOut, apiEnv, switchApiEnv } = useAuth()
   const navigate = useNavigate()
   const isOutdated = useVersionCheck()
   const [dismissed, setDismissed] = useState(false)
@@ -26,7 +26,7 @@ export default function Layout({ user, children }) {
   const envBanner = apiEnvBanner(apiEnv)
 
   function handleLogout() {
-    logout()
+    signOut()
     navigate('/login', { replace: true })
   }
 

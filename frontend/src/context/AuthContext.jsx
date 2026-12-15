@@ -1,13 +1,15 @@
 import { createContext, useContext, useState, useCallback, useEffect } from 'react'
-import { setUnauthorizedHandler } from '../api.js'
+import { revokeSession, setUnauthorizedHandler } from '../api.js'
 import {
   ACCESS_TOKEN_KEY,
   API_ENV_KEY,
   REFRESH_TOKEN_KEY,
+  clearSignedInData,
   isKnownApiEnv,
   readApiEnv,
   readScoped,
   removeScoped,
+  storedSessions,
   writeApiEnv,
   writeScoped,
 } from '../utils/apiEnvironment.js'
@@ -36,6 +38,16 @@ export function AuthProvider({ children }) {
     const target = isKnownApiEnv(env) ? env : readApiEnv()
     removeScoped(ACCESS_TOKEN_KEY, target)
     removeScoped(REFRESH_TOKEN_KEY, target)
+    setTokens({ accessToken: null, refreshToken: null })
+  }, [])
+
+  // The user's own sign-out. Unlike logout(env), which only drops one environment's
+  // tokens once a refresh has failed and they are dead anyway, this ends the session in
+  // this browser: every environment's tokens are revoked upstream, so a copy taken
+  // earlier stops working, and everything signing in left behind is cleared.
+  const signOut = useCallback(() => {
+    for (const session of storedSessions()) revokeSession(session)
+    clearSignedInData()
     setTokens({ accessToken: null, refreshToken: null })
   }, [])
 
@@ -93,6 +105,7 @@ export function AuthProvider({ children }) {
         isAuthenticated: !!tokens.accessToken,
         login,
         logout,
+        signOut,
         apiEnv,
         selectApiEnv,
         switchApiEnv,

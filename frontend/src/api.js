@@ -74,3 +74,16 @@ export async function apiFetch(path, options = {}, _retried = false) {
 
   return response
 }
+
+// Asks the proxy to revoke one environment's tokens upstream. Raw fetch rather than
+// apiFetch: a 401 here must not start a refresh, and keepalive lets the request finish
+// after the sign-out has navigated away. Best-effort, so it never rejects: the caller
+// clears the browser whatever upstream answers.
+export function revokeSession({ env, accessToken, refreshToken }) {
+  return fetch('/api/auth/logout', {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', 'X-Api-Env': env },
+    body: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken }),
+  }).catch(() => {})
+}

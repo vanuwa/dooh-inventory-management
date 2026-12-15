@@ -16,6 +16,10 @@
 - Saving or deleting a screen no longer clears its Player Name
 - On the DOOH Metadata page, changing the **Country** or **Publisher ID** filter now goes back to page 1 instead of staying on the page you were on. A shared link that names a page still opens on that page
 
+### Security
+- **Logout** now ends your session on the SSP as well, so a copy of your login taken earlier stops working. It also signs you out of both production and acceptance and clears the Recent page's history from the browser
+- The portal now tells browsers and caches not to store any of its data, so pages you viewed are not kept on disk after you log out
+
 ### Known limitations
 - Older screens that have no State yet cannot be saved or deleted until one is picked in the screen's edit form. In the delete dialog such a screen is flagged as missing its State; untick it to delete the rest
 - Older screens with a **CPM** below **0.01** or an **average weekly audience** above **30,000,000** are flagged the same way in the delete dialog until the value is corrected in the screen's edit form

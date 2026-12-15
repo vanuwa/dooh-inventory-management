@@ -1,7 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   ACCESS_TOKEN_KEY,
+  API_ENV_KEY,
+  RECENT_ACTIVITY_KEY,
+  REFRESH_TOKEN_KEY,
   apiEnvBanner,
+  clearSignedInData,
+  storedSessions,
   apiEnvHost,
   isKnownApiEnv,
   scopedKey,
@@ -239,5 +244,63 @@ describe('default storage', () => {
     expect(readScoped(ACCESS_TOKEN_KEY, 'production')).toBeNull()
     expect(() => writeScoped(ACCESS_TOKEN_KEY, 'production', 'x')).not.toThrow()
     expect(() => removeScoped(ACCESS_TOKEN_KEY, 'production')).not.toThrow()
+  })
+})
+
+describe('storedSessions', () => {
+  it('lists every environment holding a token, with both of its tokens', () => {
+    const storage = stubStorage({
+      'access_token:production': 'prod-access',
+      'refresh_token:production': 'prod-refresh',
+      'refresh_token:acceptance': 'acc-refresh',
+    })
+    expect(storedSessions(storage)).toEqual([
+      { env: 'production', accessToken: 'prod-access', refreshToken: 'prod-refresh' },
+      { env: 'acceptance', accessToken: null, refreshToken: 'acc-refresh' },
+    ])
+  })
+
+  it('leaves out an environment with no tokens', () => {
+    const storage = stubStorage({ 'access_token:acceptance': 'acc-access' })
+    expect(storedSessions(storage).map(s => s.env)).toEqual(['acceptance'])
+  })
+
+  it('is empty when nothing is stored or storage is blocked', () => {
+    expect(storedSessions(stubStorage())).toEqual([])
+    expect(storedSessions(throwingStorage())).toEqual([])
+  })
+})
+
+describe('clearSignedInData', () => {
+  it('removes the tokens and recent activity of every environment', () => {
+    const storage = stubStorage({
+      [scopedKey(ACCESS_TOKEN_KEY, 'production')]: 'a',
+      [scopedKey(REFRESH_TOKEN_KEY, 'production')]: 'b',
+      [scopedKey(RECENT_ACTIVITY_KEY, 'production')]: '[]',
+      [scopedKey(ACCESS_TOKEN_KEY, 'acceptance')]: 'c',
+      [scopedKey(REFRESH_TOKEN_KEY, 'acceptance')]: 'd',
+      [scopedKey(RECENT_ACTIVITY_KEY, 'acceptance')]: '[]',
+    })
+    clearSignedInData(storage)
+    expect(storage.data).toEqual({})
+  })
+
+  it('keeps the environment selection and the UI preferences', () => {
+    const storage = stubStorage({
+      [API_ENV_KEY]: 'acceptance',
+      'dooh-metadata-page-size': '50',
+      'dooh-metadata-map-provider': 'osm',
+      [scopedKey(ACCESS_TOKEN_KEY, 'acceptance')]: 'c',
+    })
+    clearSignedInData(storage)
+    expect(storage.data).toEqual({
+      [API_ENV_KEY]: 'acceptance',
+      'dooh-metadata-page-size': '50',
+      'dooh-metadata-map-provider': 'osm',
+    })
+  })
+
+  it('does not throw when storage is blocked', () => {
+    expect(() => clearSignedInData(throwingStorage())).not.toThrow()
   })
 })
