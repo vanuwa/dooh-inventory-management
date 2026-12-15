@@ -3,6 +3,7 @@ import {
   statesPath,
   lookupCacheKey,
   canonicalCountryCode,
+  canonicalStateCode,
   countrySelectOptions,
   stateSelectOptions,
   stateMatchesCountry,
@@ -81,6 +82,33 @@ describe('canonicalCountryCode', () => {
     expect(canonicalCountryCode(COUNTRIES, '   ')).toBe('')
     expect(canonicalCountryCode(COUNTRIES, null)).toBe('')
     expect(canonicalCountryCode(null, undefined)).toBe('')
+  })
+})
+
+describe('canonicalStateCode', () => {
+  it('maps a differently cased code to the catalogue iso_code', () => {
+    expect(canonicalStateCode(STATES, 'nl-nh')).toBe('NL-NH')
+    expect(canonicalStateCode(STATES, ' Nl-Nb ')).toBe('NL-NB')
+  })
+
+  it('returns a code the catalogue does not list trimmed but otherwise unchanged', () => {
+    expect(canonicalStateCode(STATES, ' de-by ')).toBe('de-by')
+  })
+
+  it('returns the trimmed value while the states are not loaded', () => {
+    expect(canonicalStateCode(null, ' nl-nh ')).toBe('nl-nh')
+  })
+
+  it('returns an empty string for a blank value', () => {
+    expect(canonicalStateCode(STATES, '  ')).toBe('')
+    expect(canonicalStateCode(STATES, null)).toBe('')
+  })
+
+  it('always names one of the stateSelectOptions entries', () => {
+    for (const current of ['nl-nh', 'XX-1', '']) {
+      const value = canonicalStateCode(STATES, current)
+      if (value) expect(stateSelectOptions(STATES, current).map(o => o.value)).toContain(value)
+    }
   })
 })
 

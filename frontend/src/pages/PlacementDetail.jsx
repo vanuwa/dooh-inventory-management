@@ -19,12 +19,18 @@ import {
   MAX_PLAYER_ID_LENGTH, LAT_BOUNDS, LON_BOUNDS, MAX_STREET_LENGTH, MAX_STREET_NUMBER_LENGTH,
   MIN_CPM, AVG_WEEKLY_AUDIENCE_BOUNDS, MAX_PLAYER_NAME_LENGTH,
 } from '../utils/screenStatus.js'
+import {
+  canonicalCountryCode, canonicalStateCode, countrySelectOptions, stateSelectOptions, stateMatchesCountry, stateCodeAfterCountryChange,
+} from '../utils/geoLookups.js'
+import { useCountries, useStates } from '../hooks/useGeoLookups.js'
 
 const SCREEN_FIELDS = [
   ['ID',                  'id',                 false, undefined, false],
   ['Publisher ID',        'publisher_id',        false, undefined, false],
   ['Placement ID',        'placement_id',        false, undefined, false],
+  ['Placement Name',      'placement_name',      false, undefined, false],
   ['Player ID',           'player_id',           true,  'text',   true],
+  ['Player Name',         'player_name',         true,  'text',   false],
   ['Status',              'status',              true,  'text',   false],
   ['Device ID',           'device_id',           true,  'text',   false],
   ['Screen Image URL',    'screen_img_url',      true,  'text',   false],
@@ -36,6 +42,7 @@ const SCREEN_FIELDS = [
   ['Latitude',            'lat',                 true,  'number', true],
   ['Longitude',           'lon',                 true,  'number', true],
   ['Country Code',        'country_code',        true,  'text',   true,  'countryCode'],
+  ['State Code',          'state_code',          true,  'text',   true,  'stateCode'],
   ['Region',              'region',              true,  'text',   false],
   ['City',                'city',                true,  'text',   true],
   ['Zip',                 'zip',                 true,  'text',   false],
@@ -49,6 +56,8 @@ const SCREEN_FIELDS = [
   ['CPM',                 'cpm',                 true,  'number', true,  'pricePair'],
   ['Currency Code',       'currency_code',       true,  'text',   true,  'pricePair'],
   ['Allowed Content',     'allowed_content',     true,  'text',   true],
+  ['Multiplier Source Type', 'multiplier_source_type_name', false, undefined, false],
+  ['Multiplier Vendor',   'multiplier_vendor',   false, undefined, false],
 ]
 
 const REQUIRED_FIELDS = new Set(
@@ -62,7 +71,10 @@ const FIELD_HELP = {
     linkLabel: 'OpenOOH Venue Taxonomy 1.1',
   },
   countryCode: {
-    text: 'Country code using ISO 3166-1 alpha-2 standard (e.g., US, FR, CN).',
+    text: 'Country of the screen, picked from the platform\'s country list (ISO 3166-1 alpha-2 codes, e.g. US, FR, NL). Changing it clears a state that belongs to another country.',
+  },
+  stateCode: {
+    text: 'State or province of the screen, picked from the selected country\'s states and sent as its ISO 3166-2 code (e.g. NL-NH). Required; Region is derived from it.',
   },
   // required here even though upstream accepts neither half and stores 1 USD (SSP-1133): the
   // form always sends an explicit price rather than relying on that default
@@ -80,10 +92,11 @@ const FIELD_OPTIONS = {
 // the next POST of a soft-deleted player_id as a duplicate
 const CREATE_STATUS_OPTIONS = FIELD_OPTIONS.status.filter(opt => opt !== DELETED_STATUS)
 
-// not offered by the create/edit forms: upstream derives orientation from the resolution, and
-// device_id is not edited here. Both still show in the grid and the view modal, and a Save keeps
+// not offered by the create/edit forms: upstream derives orientation from the resolution and,
+// since SSP-1202, region from state_code (a region in a request body is ignored), and device_id
+// is not edited here. All three still show in the grid and the view modal, and a Save keeps
 // their stored values, because editValues starts as a copy of the whole screen
-const FORM_HIDDEN_FIELDS = new Set(['orientation', 'device_id'])
+const FORM_HIDDEN_FIELDS = new Set(['orientation', 'device_id', 'region'])
 
 function optionsFor(field, createMode) {
   if (field === 'status' && createMode) return CREATE_STATUS_OPTIONS
@@ -96,6 +109,7 @@ function validationMessage(errors) {
   const parts = []
   if (Object.values(errors).some(reason => reason === true)) parts.push('Please fill in all required fields (marked with *).')
   const outOfRange = Object.keys(errors).filter(field => errors[field] === 'range')
+  if (errors.state_code === 'mismatch') parts.push('State code must belong to the selected country (its first two letters must equal the country code).')
   if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM at least ${MIN_CPM}, avg weekly audience between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}, player name at most ${MAX_PLAYER_NAME_LENGTH} characters.`)
   return parts.join(' ')
 }
@@ -443,6 +457,10 @@ export default function PlacementDetail() {
     for (const field of outOfRangeFields(values)) errors[field] = 'range'
     // form-only: upstream reports this one indexed — see `playerNameTooLong`
     if (playerNameTooLong(values)) errors.player_name = 'range'
+    // upstream's placement.dooh.state.code.country.mismatch (SSP-1202), which it also skips when
+    // country_code is blank — that is reported as its own required-field gap
+    if (!isBlank(values.state_code) && !isBlank(values.country_code) &&
+        !stateMatchesCountry(values.state_code, values.country_code)) errors.state_code = 'mismatch'
     return errors
   }
 
@@ -843,7 +861,26 @@ export default function PlacementDetail() {
                           </td>
                           <td style={s.modalValue}>
                             {isFormActive && editable
-                              ? (FIELD_OPTIONS[field]
+                              ? (field === 'country_code'
+                                  ? <CountryCodeInput
+                                      value={editValues.country_code}
+                                      onChange={code => {
+                                        setEditValues(prev => ({ ...prev, country_code: code, state_code: stateCodeAfterCountryChange(prev.state_code, code) }))
+                                        if (validationErrors[field]) setValidationErrors(prev => { const n = { ...prev }; delete n[field]; return n })
+                                      }}
+                                      style={validationErrors[field] ? s_editInputError : s.editInput}
+                                    />
+                                : field === 'state_code'
+                                  ? <StateCodeInput
+                                      value={editValues.state_code}
+                                      countryCode={editValues.country_code}
+                                      onChange={code => {
+                                        setEditValues(prev => ({ ...prev, state_code: code }))
+                                        if (validationErrors[field]) setValidationErrors(prev => { const n = { ...prev }; delete n[field]; return n })
+                                      }}
+                                      style={validationErrors[field] ? s_editInputError : s.editInput}
+                                    />
+                                : FIELD_OPTIONS[field]
                                   ? <select
                                       value={editValues[field] ?? ''}
                                       onChange={e => {
@@ -912,6 +949,68 @@ export default function PlacementDetail() {
   )
 }
 
+// Country Code picker, backed by the countries lookup. Its controlled value is the catalogue's
+// own code, so a legacy lower-case `nl` selects `NL`; a code the catalogue does not list stays
+// selected and labelled as such. If the lookup fails (a gateway 403, say) the form falls back to
+// the free-text input it had before, so it stays usable.
+function CountryCodeInput({ value, onChange, style }) {
+  const { countries, error } = useCountries()
+  if (error) {
+    return (
+      <>
+        <input type="text" value={value ?? ''} onChange={e => onChange(e.target.value)} style={style} />
+        <p style={s.fieldNote}>The country list could not be loaded — type the two-letter code (e.g. NL).</p>
+      </>
+    )
+  }
+  return (
+    <select value={canonicalCountryCode(countries, value)} onChange={e => onChange(e.target.value)} style={style}>
+      <option value="">Select…</option>
+      {countrySelectOptions(countries, value).map(opt => (
+        <option key={opt.value} value={opt.value}>{opt.label}</option>
+      ))}
+    </select>
+  )
+}
+
+// State Code picker for the form's country, backed by the states lookup; the option values are
+// the catalogue's `iso_code`, exactly what upstream wants as `state_code` (SSP-1208). Falls back
+// to a text input when the lookup fails, like the country picker.
+function StateCodeInput({ value, countryCode, onChange, style }) {
+  const { countries } = useCountries()
+  const country = canonicalCountryCode(countries, countryCode)
+  const { states, loading, error } = useStates(country)
+  if (error) {
+    return (
+      <>
+        <input type="text" value={value ?? ''} onChange={e => onChange(e.target.value)} style={style} />
+        <p style={s.fieldNote}>The state list could not be loaded — type the ISO 3166-2 code (e.g. NL-NH).</p>
+      </>
+    )
+  }
+  if (!country || loading) {
+    return (
+      <select value="" disabled style={style}>
+        <option value="">{country ? 'Loading states…' : 'Select a country first'}</option>
+      </select>
+    )
+  }
+  const options = stateSelectOptions(states, value)
+  return (
+    <>
+      <select value={canonicalStateCode(states, value)} onChange={e => onChange(e.target.value)} disabled={options.length === 0} style={style}>
+        <option value="">Select…</option>
+        {options.map(opt => (
+          <option key={opt.value} value={opt.value}>{opt.label}</option>
+        ))}
+      </select>
+      {states?.length === 0 && (
+        <p style={s.fieldWarning}>No states are available for this country, so a screen cannot be saved here.</p>
+      )}
+    </>
+  )
+}
+
 const s = {
   ...tableStyles,
   th: tableStyles.thCompact,
@@ -967,6 +1066,8 @@ const s = {
   modalRow: { borderBottom: '1px solid #f3f4f6' },
   modalLabel: { padding: '0.5rem 0.75rem 0.5rem 0', fontSize: '0.8125rem', color: '#6b7280', fontWeight: 500, width: '45%', verticalAlign: 'middle', whiteSpace: 'nowrap' },
   modalValue: { padding: '0.5rem 0', fontSize: '0.875rem', color: '#111827', width: '55%', verticalAlign: 'middle' },
+  fieldNote: { margin: '0.25rem 0 0', fontSize: '0.75rem', color: '#6b7280' },
+  fieldWarning: { margin: '0.25rem 0 0', fontSize: '0.75rem', color: '#b45309' },
   editInput: { width: '100%', padding: '0.375rem 0.625rem', border: '1px solid #d1d5db', borderRadius: 4, fontSize: '0.875rem', color: '#111827', outline: 'none', boxSizing: 'border-box' },
   modalFooter: { display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem', flexShrink: 0 },
   primaryBtn: { padding: '0.4375rem 1.25rem', background: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer', fontSize: '0.875rem', fontWeight: 500 },

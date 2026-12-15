@@ -36,8 +36,19 @@ function findListed(list, key, current) {
 // matches one case-insensitively (so a stored `nl` selects `NL`), otherwise the trimmed
 // value unchanged, and '' when blank. Also the code to pass to `useStates`.
 export function canonicalCountryCode(countries, current) {
-  const listed = findListed(countries, 'code', current)
-  if (listed) return listed.code
+  return canonicalCode(countries, 'code', current)
+}
+
+// The same for the state `<select>`: the catalogue's `iso_code` matching `current`
+// case-insensitively, else the trimmed value, so the controlled value always names one of
+// `stateSelectOptions`' entries.
+export function canonicalStateCode(states, current) {
+  return canonicalCode(states, 'iso_code', current)
+}
+
+function canonicalCode(list, key, current) {
+  const listed = findListed(list, key, current)
+  if (listed) return listed[key]
   return String(current ?? '').trim()
 }
 
