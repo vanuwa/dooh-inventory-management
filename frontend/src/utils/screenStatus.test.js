@@ -11,7 +11,12 @@ import {
   deleteRequest,
   missingCurrencyPair,
   outOfRangeFields,
-  nonPositiveCpm,
+  playerNameTooLong,
+  NON_WRITTEN_KEYS,
+  PATH_OWNED_KEYS,
+  MIN_CPM,
+  AVG_WEEKLY_AUDIENCE_BOUNDS,
+  MAX_PLAYER_NAME_LENGTH,
   DELETED_STATUS,
 } from './screenStatus.js'
 
@@ -35,6 +40,7 @@ function fixtureScreen(overrides = {}) {
     lat: 0,
     lon: 0,
     country_code: 'NL',
+    state_code: 'NL-NH',
     region: '',
     city: 'Amsterdam',
     zip: '',
@@ -181,6 +187,30 @@ describe('softDeleteBody', () => {
     expect(row.currency_code).toBe('EUR')
   })
 
+  it('keeps player_name and state_code — player_name is full-replace, state_code required', () => {
+    const [row] = softDeleteBody([fixtureScreen({ player_name: 'Lobby screen' })]).dooh_settings
+    expect(row.player_name).toBe('Lobby screen')
+    expect(row.state_code).toBe('NL-NH')
+  })
+
+  it('never sends the multiplier pair or the read-only names — even for a stored type 1 with no vendor', () => {
+    // the accepted upstream gap: echoing this pair back would fail with multiplier.vendor.required
+    const screen = fixtureScreen({
+      placement_name: 'Amsterdam DOOH',
+      multiplier_source_type_id: 1,
+      multiplier_source_type_name: 'Measurement Vendor Provided',
+      multiplier_vendor: '',
+    })
+    const [row] = softDeleteBody([screen]).dooh_settings
+    for (const key of ['multiplier_source_type_id', 'multiplier_vendor', 'placement_name', 'multiplier_source_type_name']) {
+      expect(row).not.toHaveProperty(key)
+    }
+    // a set vendor is left out just the same — upstream keeps the stored pair when it is omitted
+    const [withVendor] = softDeleteBody([{ ...screen, multiplier_vendor: 'vistarmedia.com' }]).dooh_settings
+    expect(withVendor).not.toHaveProperty('multiplier_vendor')
+    expect(withVendor).not.toHaveProperty('multiplier_source_type_id')
+  })
+
   it('does not mutate its input', () => {
     const screen = fixtureScreen()
     const before = JSON.stringify(screen)
@@ -218,11 +248,17 @@ describe('missingRequiredFields', () => {
       .toEqual(['player_id', 'venue_type_tax', 'city'])
   })
 
-  it('covers exactly the ten fields upstream marks required', () => {
+  it('covers exactly the eleven fields upstream requires — state_code since SSP-1202', () => {
     expect(SOFT_DELETE_REQUIRED_FIELDS).toEqual([
       'player_id', 'resolution_width', 'resolution_height', 'venue_type_id', 'venue_type_tax',
-      'lat', 'lon', 'country_code', 'city', 'allowed_content',
+      'lat', 'lon', 'country_code', 'city', 'allowed_content', 'state_code',
     ])
+  })
+
+  it('reports a legacy row without state_code — absent, or the "" our proxy sends for it', () => {
+    expect(missingRequiredFields(fixtureScreen({ state_code: '' }))).toEqual(['state_code'])
+    expect(missingRequiredFields(fixtureScreen({ state_code: undefined }))).toEqual(['state_code'])
+    expect(missingRequiredFields(fixtureScreen({ state_code: '  ' }))).toEqual(['state_code'])
   })
 })
 
@@ -279,9 +315,25 @@ describe('partitionSoftDeletable', () => {
     expect(partitionSoftDeletable([bad]).blocked).toEqual([{ row: bad, missing: ['player_id'] }])
   })
 
-  it('blocks a negative cpm, which @DecimalMin("0.0") rejects', () => {
-    const bad = fixtureScreen({ id: 4722, cpm: -0.01, currency_code: 'EUR' })
-    expect(partitionSoftDeletable([bad]).blocked).toEqual([{ row: bad, missing: ['cpm'] }])
+  it('blocks a cpm below @DecimalMin(MIN_CPM) — zero and negative included (SSP-1177)', () => {
+    for (const cpm of [-0.01, 0, 0.009]) {
+      const bad = fixtureScreen({ id: 4722, cpm, currency_code: 'EUR' })
+      expect(partitionSoftDeletable([bad]).blocked).toEqual([{ row: bad, missing: ['cpm'] }])
+    }
+  })
+
+  it('blocks a row without state_code, and lets the same row through once it has one', () => {
+    const legacy = fixtureScreen({ id: 4727, state_code: '' })
+    const repaired = fixtureScreen({ id: 4727, state_code: 'NL-NH' })
+    expect(partitionSoftDeletable([legacy]).blocked).toEqual([{ row: legacy, missing: ['state_code'] }])
+    expect(partitionSoftDeletable([repaired])).toEqual({ deletable: [repaired], blocked: [] })
+  })
+
+  it('blocks an avg_weekly_audience outside 0..30,000,000 (SSP-1177)', () => {
+    for (const avg_weekly_audience of [-1, 30_000_001]) {
+      const bad = fixtureScreen({ id: 4728, avg_weekly_audience })
+      expect(partitionSoftDeletable([bad]).blocked).toEqual([{ row: bad, missing: ['avg_weekly_audience'] }])
+    }
   })
 
   it('blocks a street or street_number longer than its @Size, naming the field', () => {
@@ -292,7 +344,7 @@ describe('partitionSoftDeletable', () => {
   })
 
   it('allows values at and inside the bounds — both @DecimalMin and @DecimalMax are inclusive', () => {
-    const edges = fixtureScreen({ id: 4723, lat: 90, lon: -180, cpm: 0, currency_code: 'EUR' })
+    const edges = fixtureScreen({ id: 4723, lat: 90, lon: -180, cpm: 0.01, currency_code: 'EUR', avg_weekly_audience: 0 })
     const inside = fixtureScreen({ id: 4724, lat: 52.37, lon: 4.89, player_id: 'p'.repeat(255) })
     expect(partitionSoftDeletable([edges, inside]).blocked).toEqual([])
   })
@@ -367,9 +419,28 @@ describe('outOfRangeFields', () => {
     expect(outOfRangeFields(fixtureScreen({ player_id: 'x'.repeat(255) }))).toEqual([])
   })
 
-  it('reports a negative cpm and accepts zero, both @DecimalMin("0.0") being inclusive', () => {
+  it('reports a cpm below 0.01 — zero now included — and accepts the inclusive floor (SSP-1177)', () => {
+    expect(MIN_CPM).toBe(0.01)
     expect(outOfRangeFields(fixtureScreen({ cpm: -0.01, currency_code: 'EUR' }))).toEqual(['cpm'])
-    expect(outOfRangeFields(fixtureScreen({ cpm: 0, currency_code: 'EUR' }))).toEqual([])
+    expect(outOfRangeFields(fixtureScreen({ cpm: 0, currency_code: 'EUR' }))).toEqual(['cpm'])
+    expect(outOfRangeFields(fixtureScreen({ cpm: 0.009, currency_code: 'EUR' }))).toEqual(['cpm'])
+    expect(outOfRangeFields(fixtureScreen({ cpm: 0.01, currency_code: 'EUR' }))).toEqual([])
+    expect(outOfRangeFields(fixtureScreen({ cpm: '0.01', currency_code: 'EUR' }))).toEqual([])
+  })
+
+  it('reports a non-numeric cpm — NaN fails the bounds test', () => {
+    expect(outOfRangeFields({ cpm: 'abc' })).toEqual(['cpm'])
+  })
+
+  it('accepts an avg_weekly_audience of 0 and 30,000,000 and rejects -1 and 30,000,001 (SSP-1177)', () => {
+    expect(AVG_WEEKLY_AUDIENCE_BOUNDS).toEqual([0, 30_000_000])
+    expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 0 }))).toEqual([])
+    expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 30_000_000 }))).toEqual([])
+    expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 1234.5 }))).toEqual([])
+    expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: -1 }))).toEqual(['avg_weekly_audience'])
+    expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 30_000_001 }))).toEqual(['avg_weekly_audience'])
+    expect(outOfRangeFields({ avg_weekly_audience: '30000001' })).toEqual(['avg_weekly_audience'])
+    expect(outOfRangeFields({ avg_weekly_audience: 'abc' })).toEqual(['avg_weekly_audience'])
   })
 
   it('reports a street longer than @Size(max = 1024) and a street_number longer than @Size(max = 32)', () => {
@@ -398,36 +469,50 @@ describe('outOfRangeFields', () => {
 
   it('reports every field it can, so the form can mark them all at once', () => {
     expect(outOfRangeFields({
-      lat: 91, lon: 181, player_id: 'x'.repeat(256), cpm: -1, street: 's'.repeat(1025), street_number: '1'.repeat(33),
-    })).toEqual(['lat', 'lon', 'player_id', 'cpm', 'street', 'street_number'])
+      lat: 91, lon: 181, player_id: 'x'.repeat(256), cpm: -1, avg_weekly_audience: -1,
+      street: 's'.repeat(1025), street_number: '1'.repeat(33),
+    })).toEqual(['lat', 'lon', 'player_id', 'cpm', 'avg_weekly_audience', 'street', 'street_number'])
   })
 
   it('ignores an absent or blank value — that is missingRequiredFields\' call', () => {
     expect(outOfRangeFields({})).toEqual([])
-    expect(outOfRangeFields({ lat: '', lon: null, cpm: '   ' })).toEqual([])
+    expect(outOfRangeFields({ lat: '', lon: null, cpm: '   ', avg_weekly_audience: '' })).toEqual([])
+    expect(outOfRangeFields({ avg_weekly_audience: null })).toEqual([])
+  })
+
+  it('leaves player_name to playerNameTooLong — upstream reports that one indexed', () => {
+    expect(outOfRangeFields(fixtureScreen({ player_name: 'n'.repeat(300) }))).toEqual([])
   })
 })
 
-// The edit form's stricter CPM rule: upstream's `validatePositive` rejects 0, which the
-// inclusive bean bound in outOfRangeFields lets through.
-describe('nonPositiveCpm', () => {
-  it('flags zero and negative prices, as numbers or as the strings the form holds', () => {
-    expect(nonPositiveCpm({ cpm: 0 })).toBe(true)
-    expect(nonPositiveCpm({ cpm: '0' })).toBe(true)
-    expect(nonPositiveCpm({ cpm: -1 })).toBe(true)
-    expect(nonPositiveCpm({ cpm: '-0.5' })).toBe(true)
+// Form-only: upstream trims before measuring and reports a too-long name indexed.
+describe('playerNameTooLong', () => {
+  it('measures after trimming — 255 characters with surrounding spaces is fine', () => {
+    expect(MAX_PLAYER_NAME_LENGTH).toBe(255)
+    expect(playerNameTooLong({ player_name: 'n'.repeat(255) })).toBe(false)
+    expect(playerNameTooLong({ player_name: `  ${'n'.repeat(255)}\t ` })).toBe(false)
   })
 
-  it('accepts a positive price', () => {
-    expect(nonPositiveCpm({ cpm: 0.01 })).toBe(false)
-    expect(nonPositiveCpm({ cpm: '1' })).toBe(false)
+  it('flags 256 characters', () => {
+    expect(playerNameTooLong({ player_name: 'n'.repeat(256) })).toBe(true)
+    expect(playerNameTooLong({ player_name: ` ${'n'.repeat(256)} ` })).toBe(true)
   })
 
-  it('ignores an absent or blank price — leaving it empty is legal', () => {
-    expect(nonPositiveCpm({})).toBe(false)
-    expect(nonPositiveCpm({ cpm: null })).toBe(false)
-    expect(nonPositiveCpm({ cpm: '' })).toBe(false)
-    expect(nonPositiveCpm({ cpm: '   ' })).toBe(false)
+  it('accepts a null, absent or blank name — stored as no name', () => {
+    expect(playerNameTooLong({ player_name: null })).toBe(false)
+    expect(playerNameTooLong({})).toBe(false)
+    expect(playerNameTooLong(undefined)).toBe(false)
+    expect(playerNameTooLong({ player_name: '   ' })).toBe(false)
+  })
+})
+
+describe('NON_WRITTEN_KEYS', () => {
+  it('is the path-owned pair plus the kept-when-omitted multiplier pair and the read-only names', () => {
+    expect(NON_WRITTEN_KEYS).toEqual([
+      'publisher_id', 'placement_id',
+      'multiplier_source_type_id', 'multiplier_vendor', 'placement_name', 'multiplier_source_type_name',
+    ])
+    expect(PATH_OWNED_KEYS).toEqual(['publisher_id', 'placement_id'])
   })
 })
 

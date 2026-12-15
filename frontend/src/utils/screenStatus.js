@@ -15,7 +15,7 @@ import { isBlank } from './format.js'
 export const DELETED_STATUS = 'deleted'
 
 // `isBlank` counts `null`, `undefined`, `''` and whitespace-only as blank. Trimmed, because five of
-// the ten required fields — player_id, venue_type_tax, country_code, city, allowed_content —
+// the eleven required fields — player_id, venue_type_tax, country_code, city, allowed_content —
 // are `@NotBlank` upstream, which rejects `"   "` as well. That rejection is bean validation:
 // a 400 reported on the bare property name, with no `dooh_settings[i]` index even in a
 // multi-row batch, so `labelBatchErrors` cannot tie it to a screen — exactly the
@@ -74,14 +74,23 @@ export function screenStatusBadge(status) {
 
 // The fields upstream refuses a screen without, in the order the edit dialog shows them.
 //
-// They are required twice over, though not equally: `placement-dooh-settings.json` marks all
-// ten `required`, but it is draft-03 and its `dooh_settings.items` is a one-element *array*
+// The first ten are required twice over, though not equally: `placement-dooh-settings.json` marks
+// all ten `required`, but it is draft-03 and its `dooh_settings.items` is a one-element *array*
 // — tuple validation — so the schema only ever checks `dooh_settings[0]`. Rows 1..n are
 // reached by `PlacementDoohDto`'s `@NotNull`/`@NotBlank` instead, which `@Valid @RequestBody`
 // enforces for every element of the batch. Either way a row missing one of these cannot be
 // updated at all — not by dropping the key (absent fails `@NotNull`) and not by keeping the
 // stored string (`""` and `"   "` alike fail `@NotBlank`). Rows like that exist: the upstream
 // test suite has helpers that "simulate legacy/pre-existing data where the FK is null".
+//
+// `state_code` is the eleventh (SSP-1202): required on every POST and PUT, but by
+// `PlacementDoohValidatorImpl` rather than the schema or a bean annotation, so its
+// `placement.dooh.state.code.required` *is* indexed (`dooh_settings[i].state_code`) and
+// `labelBatchErrors` could name the screen. It is pre-checked all the same, because the batch is
+// all-or-nothing: one legacy row without a state — the key is absent from its response, which our
+// proxy turns into "" — would still take every other ticked row down with it. A whitespace-only
+// value counts as missing upstream too. Such a row is repaired by picking a state in the edit
+// dialog, never by the permanent delete.
 export const SOFT_DELETE_REQUIRED_FIELDS = [
   'player_id',
   'resolution_width',
@@ -93,6 +102,7 @@ export const SOFT_DELETE_REQUIRED_FIELDS = [
   'country_code',
   'city',
   'allowed_content',
+  'state_code',
 ]
 
 // The required fields a row cannot supply. `isBlank` rather than the plain `null`/`''`
@@ -121,32 +131,38 @@ export function missingCurrencyPair(screen) {
   return []
 }
 
-// `PlacementDoohDto` carries six bounds beside its `@NotNull`/`@NotBlank` set, and they fail the
+// `PlacementDoohDto` carries eight bounds beside its `@NotNull`/`@NotBlank` set, and they fail the
 // same way: they are bean-validation constraints, so they run at `@Valid @RequestBody` time, before
 // the controller body, and come back as a 400 reported on the bare property name (`lat`, `street`)
 // — bean-validation errors never carry the `dooh_settings[i]` index, even in a multi-row batch — so
 // `labelBatchErrors` cannot tie one to a screen, and it kills the whole all-or-nothing batch. The
 // values are copied from `PlacementDoohDto` / `DoohScreenFields` (both @DecimalMin and @DecimalMax
-// are inclusive by default, so exactly ±90 / ±180 / 0.0 pass; @Size is inclusive too):
+// are inclusive by default, so exactly ±90 / ±180 / 0.01 / 0 / 30,000,000 pass; @Size is inclusive
+// too):
 //
-//   lat            @DecimalMin("-90.0")  @DecimalMax("90.0")
-//   lon            @DecimalMin("-180.0") @DecimalMax("180.0")
-//   player_id      @Size(max = 255)
-//   cpm            @DecimalMin("0.0")
-//   street         @Size(max = MAX_STREET_LENGTH)         1024 (SSP-1134)
-//   street_number  @Size(max = MAX_STREET_NUMBER_LENGTH)  32   (SSP-1134)
+//   lat                  @DecimalMin("-90.0")  @DecimalMax("90.0")
+//   lon                  @DecimalMin("-180.0") @DecimalMax("180.0")
+//   player_id            @Size(max = 255)
+//   cpm                  @DecimalMin(MIN_CPM)                   0.01 (SSP-1177)
+//   avg_weekly_audience  @DecimalMin(MIN_AVG_WEEKLY_AUDIENCE)   0    (SSP-1177)
+//                        @DecimalMax(MAX_AVG_WEEKLY_AUDIENCE)   30000000
+//   street               @Size(max = MAX_STREET_LENGTH)         1024 (SSP-1134)
+//   street_number        @Size(max = MAX_STREET_NUMBER_LENGTH)  32   (SSP-1134)
 //
-// Rows that violate the first four are not hypothetical: `BulkUploadPlacementDoohDtoBase` carries
+// Rows that violate the first five are not hypothetical: `BulkUploadPlacementDoohDtoBase` carries
 // no bean-validation annotations at all, so an xlsx-written row predating SSP-1117's shared
-// `validateSharedRules` can hold an out-of-range coordinate, a negative cpm or an over-length
-// player_id. One such row takes the whole PUT down, so — like the currency pair — decide it here
+// `validateSharedRules` can hold an out-of-range coordinate or an over-length player_id, and every
+// row written before SSP-1177 was held only to the old `cpm >= 0.0` floor (with `validatePositive`
+// rejecting 0) and to no audience bound at all — so a stored cpm below 0.01 or an audience over
+// 30,000,000 can still be carried by a soft delete. One such row takes the whole PUT down, so — like the currency pair — decide it here
 // from data already in hand rather than in an unattributable 400. The street bounds equal the
 // column widths, so a stored row cannot exceed them; those two only matter in the edit form.
 //
 // Only *present* values are tested: an absent lat/lon/player_id is `missingRequiredFields`'s call,
-// and an absent cpm, street or street_number is legal. A non-numeric lat, lon or cpm fails the
-// bounds test and is reported here too — the Go proxy types those three as numbers, so it cannot
-// occur, and upstream's Jackson would reject it just as flatly.
+// and an absent cpm, avg_weekly_audience, street or street_number is legal; numeric 0 is a valid
+// audience. A non-numeric lat, lon, cpm or avg_weekly_audience fails the bounds test (`NaN` compares
+// false) and is reported here too — the Go proxy types those four as numbers, so it cannot occur,
+// and upstream's Jackson would reject it just as flatly.
 //
 // Exported so the edit form's validation message quotes these values rather than a copy.
 export const MAX_PLAYER_ID_LENGTH = 255
@@ -154,6 +170,8 @@ export const LAT_BOUNDS = [-90, 90]
 export const LON_BOUNDS = [-180, 180]
 export const MAX_STREET_LENGTH = 1024
 export const MAX_STREET_NUMBER_LENGTH = 32
+export const MIN_CPM = 0.01
+export const AVG_WEEKLY_AUDIENCE_BOUNDS = [0, 30_000_000]
 
 export function outOfRangeFields(screen) {
   const outOfRange = []
@@ -161,18 +179,27 @@ export function outOfRangeFields(screen) {
   if (!isBlank(screen?.lat) && !inBounds(screen.lat, LAT_BOUNDS)) outOfRange.push('lat')
   if (!isBlank(screen?.lon) && !inBounds(screen.lon, LON_BOUNDS)) outOfRange.push('lon')
   if (String(screen?.player_id ?? '').length > MAX_PLAYER_ID_LENGTH) outOfRange.push('player_id')
-  if (!isBlank(screen?.cpm) && Number(screen.cpm) < 0) outOfRange.push('cpm')
+  if (!isBlank(screen?.cpm) && !inBounds(screen.cpm, [MIN_CPM, Infinity])) outOfRange.push('cpm')
+  if (!isBlank(screen?.avg_weekly_audience) && !inBounds(screen.avg_weekly_audience, AVG_WEEKLY_AUDIENCE_BOUNDS)) {
+    outOfRange.push('avg_weekly_audience')
+  }
   if (String(screen?.street ?? '').length > MAX_STREET_LENGTH) outOfRange.push('street')
   if (String(screen?.street_number ?? '').length > MAX_STREET_NUMBER_LENGTH) outOfRange.push('street_number')
   return outOfRange
 }
 
-// The bean bound above only catches a negative CPM; upstream's `validatePositive` rejects 0 as
-// well (`placement.dooh.field.positive`). That error is indexed, so attributable, and the SSP-1133
-// backfill left no cpm-0 rows for the soft delete to carry — so only the edit form runs this, to
-// mark the field before sending. A blank CPM is legal and is not flagged.
-export function nonPositiveCpm(screen) {
-  return !isBlank(screen?.cpm) && Number(screen.cpm) <= 0
+// `player_name` (SSP-1213) may be at most 255 characters *after trimming*: upstream trims before it
+// measures and before it stores, so 255 characters with surrounding spaces is accepted. This is a
+// form-only check, deliberately kept out of `outOfRangeFields`, whose contract is "unattributable
+// bean bounds": a too-long name is rejected by `PlacementDoohValidatorImpl` as an *indexed*
+// `placement.dooh.field.too.long` on `dooh_settings[i].player_name`, which `labelBatchErrors` can
+// tie to a screen, and since names are stored trimmed to the column width a stored row can never
+// exceed it, so the soft delete has nothing to pre-check. The edit form runs it only to mark the
+// field before sending. A blank name is legal (stored as no name) and is not flagged.
+export const MAX_PLAYER_NAME_LENGTH = 255
+
+export function playerNameTooLong(screen) {
+  return String(screen?.player_name ?? '').trim().length > MAX_PLAYER_NAME_LENGTH
 }
 
 // Splits a selection into the rows the soft delete can carry and the rows it cannot. A row in
@@ -207,6 +234,30 @@ export function partitionSoftDeletable(rows) {
 // drifted, non-null value fails the same way. `placement_id` has the identical shape.
 export const PATH_OWNED_KEYS = ['publisher_id', 'placement_id']
 
+// Every key a write body — the soft delete's and the edit dialog's Save alike — leaves out. Each is
+// lossless to omit, for one of three reasons:
+//   - `PATH_OWNED_KEYS`: filled in from the path, as above.
+//   - `multiplier_source_type_id`, `multiplier_vendor` (SSP-1161): writable, but *kept when
+//     omitted* — upstream leaves the stored values alone when an item does not carry them.
+//   - `placement_name` (SSP-1162), `multiplier_source_type_name` (SSP-1161): read-only, and
+//     ignored in request bodies anyway.
+//
+// Echoing the multiplier pair back is not merely redundant but harmful. Upstream requires a
+// non-blank `multiplier_vendor` *in the same item* whenever it carries
+// `multiplier_source_type_id: 1`, and does not consult the stored row for it
+// (`placement.dooh.multiplier.vendor.required`). Its own docs record the accepted gap that lets a
+// screen be stored as type 1 with no vendor (dooh-settings-api-docs.md, Validation Rules, the
+// "Known gap (accepted)" note). Copying such a row's stored pair into a PUT would fail it — killing
+// the whole all-or-nothing soft-delete batch, and blocking Save on two fields the form only shows
+// read-only.
+export const NON_WRITTEN_KEYS = [
+  ...PATH_OWNED_KEYS,
+  'multiplier_source_type_id',
+  'multiplier_vendor',
+  'placement_name',
+  'multiplier_source_type_name',
+]
+
 // Body for the soft delete: the selected rows, flipped to `status: 'deleted'`.
 //
 // Keys whose value is null or '' are dropped, exactly as the edit dialog's save does,
@@ -221,13 +272,19 @@ export const PATH_OWNED_KEYS = ['publisher_id', 'placement_id']
 // 1000 rows, each landing in that row's UPDATE history diff. Dropping empty keys is the
 // round-trip-faithful option.
 //
+// `player_name` (SSP-1213) and `state_code` (SSP-1202) are nullable plain Go strings too, so they
+// follow the same rule. `player_name` is full-replace, so a stored name has to be carried back or
+// the PUT clears it — which this filter does, since only a blank one is dropped. A legacy row's
+// absent `state_code` arrives as "" and would be dropped, but such a row never gets this far:
+// `partitionSoftDeletable` blocks it as missing a required field.
+//
 // Every nullable *numeric* column is a pointer in `PlacementDoohItem` and arrives as null,
 // so the same rule covers them: lat, lon, resolution_width, resolution_height,
 // venue_type_id, width, height, min_duration, max_duration, avg_weekly_audience and cpm.
 // Numeric zero survives on purpose — lat: 0 / lon: 0 is a real coordinate and width: 0 is
 // storable — so the test is `!= null && !== ''`, never truthiness.
 //
-// `PATH_OWNED_KEYS` are dropped whatever they hold, for the reason given above them.
+// `NON_WRITTEN_KEYS` are dropped whatever they hold, for the reasons given above them.
 //
 // This shapes the body only; whether a row *can* be sent is `partitionSoftDeletable`.
 //
@@ -237,7 +294,7 @@ export function softDeleteBody(screens) {
     const row = Object.fromEntries(
       // Deliberately NOT `isBlank`: trimming here would turn stored whitespace in a nullable,
       // non-required column into a NULL write, which is the very loss this filter avoids.
-      Object.entries(screen).filter(([k, v]) => !PATH_OWNED_KEYS.includes(k) && v != null && v !== '')
+      Object.entries(screen).filter(([k, v]) => !NON_WRITTEN_KEYS.includes(k) && v != null && v !== '')
     )
     row.status = DELETED_STATUS
     return row

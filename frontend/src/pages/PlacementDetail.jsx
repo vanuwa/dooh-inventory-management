@@ -15,8 +15,9 @@ import { useDebounce } from '../hooks/useDebounce.js'
 import { formatApiError, labelBatchErrors } from '../utils/formatApiError.js'
 import { fmtStreet, isBlank } from '../utils/format.js'
 import {
-  SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, PATH_OWNED_KEYS, screensQuery, outOfRangeFields, nonPositiveCpm,
+  SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, NON_WRITTEN_KEYS, screensQuery, outOfRangeFields, playerNameTooLong,
   MAX_PLAYER_ID_LENGTH, LAT_BOUNDS, LON_BOUNDS, MAX_STREET_LENGTH, MAX_STREET_NUMBER_LENGTH,
+  MIN_CPM, AVG_WEEKLY_AUDIENCE_BOUNDS, MAX_PLAYER_NAME_LENGTH,
 } from '../utils/screenStatus.js'
 
 const SCREEN_FIELDS = [
@@ -95,7 +96,7 @@ function validationMessage(errors) {
   const parts = []
   if (Object.values(errors).some(reason => reason === true)) parts.push('Please fill in all required fields (marked with *).')
   const outOfRange = Object.keys(errors).filter(field => errors[field] === 'range')
-  if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM above 0.`)
+  if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM at least ${MIN_CPM}, avg weekly audience between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}, player name at most ${MAX_PLAYER_NAME_LENGTH} characters.`)
   return parts.join(' ')
 }
 
@@ -431,17 +432,17 @@ export default function PlacementDetail() {
   // `@Valid` — a 400 reported on the bare property name, naming no screen.
   //
   // `outOfRangeFields` is the same rule set the bulk soft delete pre-checks, and for the same
-  // reason: lat/lon/player_id/street/street_number/cpm carry bean-validation bounds that fail that
-  // identical unattributable way, so this form decides them from data already in hand rather than
-  // sending a value that comes back as a 400 naming no screen.
+  // reason: lat/lon/player_id/street/street_number/cpm/avg_weekly_audience carry bean-validation
+  // bounds that fail that identical unattributable way, so this form decides them from data already
+  // in hand rather than sending a value that comes back as a 400 naming no screen.
   function validateFields(values) {
     const errors = {}
     for (const field of REQUIRED_FIELDS) {
       if (isBlank(values[field])) errors[field] = true
     }
     for (const field of outOfRangeFields(values)) errors[field] = 'range'
-    // stricter than the bean bound above, which only catches a negative CPM — see `nonPositiveCpm`
-    if (nonPositiveCpm(values)) errors.cpm = 'range'
+    // form-only: upstream reports this one indexed — see `playerNameTooLong`
+    if (playerNameTooLong(values)) errors.player_name = 'range'
     return errors
   }
 
@@ -490,12 +491,14 @@ export default function PlacementDetail() {
     setSaveLoading(true)
     setSaveError('')
     const updated = coerceTypes(editValues)
-    // PATH_OWNED_KEYS are left out for the same reason the bulk soft delete leaves them out:
-    // upstream overwrites both from the path, and sending a drifted — or NULL-decoded-to-0 —
-    // value only earns a `placement.dooh.publisher.id.mismatch`.
+    // NON_WRITTEN_KEYS are left out for the same reasons the bulk soft delete leaves them out:
+    // upstream overwrites the path-owned pair from the path (sending a drifted — or
+    // NULL-decoded-to-0 — value only earns a `placement.dooh.publisher.id.mismatch`), keeps the
+    // multiplier pair when it is omitted (echoing a stored type-1-without-vendor row back earns
+    // `placement.dooh.multiplier.vendor.required`), and ignores the read-only names.
     const payload = Object.fromEntries(
       Object.entries(updated).filter(([k, v]) =>
-        !PATH_OWNED_KEYS.includes(k) &&
+        !NON_WRITTEN_KEYS.includes(k) &&
         ((v != null && v !== '') || (selectedScreen[k] != null && selectedScreen[k] !== ''))
       )
     )
