@@ -13,10 +13,11 @@
 
 ### Bug Fixes
 - Creating a screen, saving changes to one and the default (soft) delete work again: the SSP now requires a State on every screen
-- Saving or deleting a screen no longer clears its Player Name, Multiplier Source Type or Multiplier Vendor
+- Saving or deleting a screen no longer clears its Player Name
 
 ### Known limitations
 - Older screens that have no State yet cannot be saved or deleted until one is picked in the screen's edit form. In the delete dialog such a screen is flagged as missing its State; untick it to delete the rest
+- Older screens with a **CPM** below **0.01** or an **average weekly audience** above **30,000,000** are flagged the same way in the delete dialog until the value is corrected in the screen's edit form
 
 ## 2026-10-09
 

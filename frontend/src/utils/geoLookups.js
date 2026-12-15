@@ -8,13 +8,19 @@
 
 const normalize = v => String(v ?? '').trim().toUpperCase()
 
-// The proxied states path for one country, or null for a blank code: without `country_code`
-// upstream returns every active state (~3,500), which the UI never wants, so there is
-// nothing to fetch.
+// A complete ISO 3166-1 alpha-2 code, case-insensitive and ignoring surrounding whitespace. Every
+// catalogue code has this shape; a partial one is what the country text fallback holds mid-typing.
+export function isCountryCodeComplete(countryCode) {
+  return /^[A-Z]{2}$/.test(normalize(countryCode))
+}
+
+// The proxied states path for one country, or null unless the code is a complete two-letter one:
+// without `country_code` upstream returns every active state (~3,500), which the UI never wants,
+// and a partial code typed into the country text fallback ("N" on the way to "NL") names no
+// country, so there is nothing to fetch for either.
 export function statesPath(countryCode) {
-  const code = normalize(countryCode)
-  if (!code) return null
-  return `/lookup/states?country_code=${encodeURIComponent(code)}`
+  if (!isCountryCodeComplete(countryCode)) return null
+  return `/lookup/states?country_code=${encodeURIComponent(normalize(countryCode))}`
 }
 
 // Cache key for a lookup result. The environment is part of it because logging out and
@@ -56,11 +62,10 @@ function canonicalCode(list, key, current) {
 // offered, under its bare code, so the select already shows it; once loaded, a current value
 // the catalogue does not list is prepended and labelled as such, never silently dropped.
 function selectOptions(list, key, current) {
-  const listed = findListed(list, key, current)
-  const value = listed ? listed[key] : String(current ?? '').trim()
+  const value = canonicalCode(list, key, current)
   if (list == null) return value ? [{ value, label: value }] : []
   const options = list.map(item => ({ value: item[key], label: `${item.name} (${item[key]})` }))
-  if (value && !listed) options.unshift({ value, label: `${value} (not in catalogue)` })
+  if (value && !findListed(list, key, current)) options.unshift({ value, label: `${value} (not in catalogue)` })
   return options
 }
 
@@ -85,6 +90,20 @@ export function stateMatchesCountry(stateCode, countryCode) {
 
 // The state to keep after the country changes: unchanged while it still belongs to the new
 // country, otherwise '' so the form asks for a new one rather than sending a mismatch.
-export function stateCodeAfterCountryChange(stateCode, newCountry) {
+//
+// `typed` is the country text fallback (the countries lookup failed), which reports every
+// keystroke: there only a complete two-letter code is a country change, so correcting a code
+// ("NL" → "N" → "NL") or clearing it to retype does not wipe a valid stored state on the way.
+export function stateCodeAfterCountryChange(stateCode, newCountry, { typed = false } = {}) {
+  if (typed && !isCountryCodeComplete(newCountry)) return stateCode
   return stateMatchesCountry(stateCode, newCountry) ? stateCode : ''
+}
+
+// Upstream's `STATE_CODE_PATTERN` (`PlacementDoohValidatorImpl`), checked on the trimmed value
+// before the country comparison: a malformed code is `placement.dooh.state.code.invalid`, not a
+// mismatch. Only the state text fallback can produce one; the picker offers catalogue codes.
+const STATE_CODE_PATTERN = /^[A-Za-z]{2}-[A-Za-z0-9]{1,3}$/
+
+export function isStateCodeWellFormed(stateCode) {
+  return STATE_CODE_PATTERN.test(String(stateCode ?? '').trim())
 }

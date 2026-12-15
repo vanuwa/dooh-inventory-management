@@ -8,6 +8,8 @@ import {
   stateSelectOptions,
   stateMatchesCountry,
   stateCodeAfterCountryChange,
+  isCountryCodeComplete,
+  isStateCodeWellFormed,
 } from './geoLookups.js'
 
 const COUNTRIES = [
@@ -33,9 +35,24 @@ describe('statesPath', () => {
     expect(statesPath(' Nl ')).toBe('/lookup/states?country_code=NL')
   })
 
-  it('encodes characters that need it', () => {
-    expect(statesPath('a&b=c')).toBe('/lookup/states?country_code=A%26B%3DC')
-    expect(statesPath('x y')).toBe('/lookup/states?country_code=X%20Y')
+  it('returns null for a partial or malformed code — nothing the country fallback holds mid-typing is fetched', () => {
+    expect(statesPath('N')).toBeNull()
+    expect(statesPath('NLD')).toBeNull()
+    expect(statesPath('a&')).toBeNull()
+    expect(statesPath('x y')).toBeNull()
+  })
+})
+
+describe('isCountryCodeComplete', () => {
+  it('accepts two letters in any case, ignoring surrounding whitespace', () => {
+    expect(isCountryCodeComplete('NL')).toBe(true)
+    expect(isCountryCodeComplete(' nl ')).toBe(true)
+  })
+
+  it('rejects a blank, partial, longer or non-letter code', () => {
+    for (const code of ['', null, undefined, 'N', 'NLD', 'N1', 'N L']) {
+      expect(isCountryCodeComplete(code)).toBe(false)
+    }
   })
 })
 
@@ -104,10 +121,14 @@ describe('canonicalStateCode', () => {
     expect(canonicalStateCode(STATES, null)).toBe('')
   })
 
-  it('always names one of the stateSelectOptions entries', () => {
-    for (const current of ['nl-nh', 'XX-1', '']) {
-      const value = canonicalStateCode(STATES, current)
-      if (value) expect(stateSelectOptions(STATES, current).map(o => o.value)).toContain(value)
+  it('always names one of the stateSelectOptions entries, loaded or still loading', () => {
+    for (const states of [STATES, null]) {
+      for (const current of ['nl-nh', 'XX-1']) {
+        const value = canonicalStateCode(states, current)
+        expect(stateSelectOptions(states, current).map(o => o.value)).toContain(value)
+      }
+      // blank selects the leading "Select…" option, which stateSelectOptions does not include
+      expect(canonicalStateCode(states, '')).toBe('')
     }
   })
 })
@@ -149,11 +170,12 @@ describe('countrySelectOptions', () => {
   // list has loaded, is still loading, or does not list the value.
   it('always offers the canonical value of a shared link as an option', () => {
     for (const countries of [COUNTRIES, null]) {
-      for (const link of ['nl', ' Nl ', 'xx', '']) {
+      for (const link of ['nl', ' Nl ', 'xx']) {
         const value = canonicalCountryCode(countries, link)
-        const values = countrySelectOptions(countries, link).map(opt => opt.value)
-        expect(value === '' || values.includes(value)).toBe(true)
+        expect(countrySelectOptions(countries, link).map(opt => opt.value)).toContain(value)
       }
+      // blank selects the leading "All countries" option
+      expect(canonicalCountryCode(countries, '')).toBe('')
     }
     expect(canonicalCountryCode(COUNTRIES, 'nl')).toBe('NL')
     expect(countrySelectOptions(COUNTRIES, 'nl').filter(opt => opt.value === 'NL')).toHaveLength(1)
@@ -231,5 +253,30 @@ describe('stateCodeAfterCountryChange', () => {
   it('returns an empty string for a blank state', () => {
     expect(stateCodeAfterCountryChange('', 'NL')).toBe('')
     expect(stateCodeAfterCountryChange(null, 'NL')).toBe('')
+  })
+
+  it('in typed mode keeps the state while the code is partial or cleared', () => {
+    for (const partial of ['N', '', '  ', 'NLD']) {
+      expect(stateCodeAfterCountryChange('NL-NH', partial, { typed: true })).toBe('NL-NH')
+    }
+  })
+
+  it('in typed mode applies the rule to a complete code, whatever its case', () => {
+    expect(stateCodeAfterCountryChange('NL-NH', 'nl', { typed: true })).toBe('NL-NH')
+    expect(stateCodeAfterCountryChange('NL-NH', 'DE', { typed: true })).toBe('')
+  })
+})
+
+describe('isStateCodeWellFormed', () => {
+  it('accepts CC-S to CC-SSS, letters and digits, in any case and trimmed', () => {
+    for (const code of ['NL-NH', 'nl-nh', 'FR-75', 'GB-ENG', 'US-C', ' DE-BY ']) {
+      expect(isStateCodeWellFormed(code)).toBe(true)
+    }
+  })
+
+  it('rejects a code without the dash, a longer subdivision or a wrong country part', () => {
+    for (const code of ['NLNH', 'NL-', 'NL-NHXX', 'N-NH', 'NLD-NH', '12-NH', 'NL_NH', '', null]) {
+      expect(isStateCodeWellFormed(code)).toBe(false)
+    }
   })
 })

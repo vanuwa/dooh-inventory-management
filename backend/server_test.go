@@ -1032,39 +1032,37 @@ func TestPlacementDoohSettings_AbsentNewFieldsAreBlank(t *testing.T) {
 // not narrowed to rows with a blank state. It also checks that the filter travels alongside
 // search and status rather than replacing them.
 func TestPlacementDoohSettings_StateCodePassthrough(t *testing.T) {
+	page := url.Values{"offset": {"0"}, "limit": {"20"}}
+	with := func(extra url.Values) url.Values {
+		q := url.Values{}
+		for k, v := range page {
+			q[k] = v
+		}
+		for k, v := range extra {
+			q[k] = v
+		}
+		return q
+	}
 	tests := []struct {
-		name  string
-		query string
-		want  string // "" means: the state_code parameter must be absent upstream
+		name      string
+		query     string
+		wantQuery url.Values // the whole upstream query: exactly one state_code, or none
 	}{
-		{"set", "?state_code=NL-NH", "NL-NH"},
-		{"lower case kept verbatim", "?state_code=nl-nh", "nl-nh"},
-		{"with search and status", "?search=Damrak&status=active&state_code=NL-ZH", "NL-ZH"},
-		{"empty", "?state_code=", ""},
-		{"absent", "", ""},
+		{"set", "?state_code=NL-NH", with(url.Values{"state_code": {"NL-NH"}})},
+		{"lower case kept verbatim", "?state_code=nl-nh", with(url.Values{"state_code": {"nl-nh"}})},
+		{"with search and status", "?search=Damrak&status=active&state_code=NL-ZH",
+			with(url.Values{"search": {"Damrak"}, "status": {"active"}, "state_code": {"NL-ZH"}})},
+		{"repeated, first one only", "?state_code=NL-NH&state_code=NL-ZH", with(url.Values{"state_code": {"NL-NH"}})},
+		{"empty", "?state_code=", page},
+		{"absent", "", page},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := mockUpstream(t, map[string]http.HandlerFunc{
 				"/publisher/v1/placements/101/dooh-settings": func(w http.ResponseWriter, r *http.Request) {
-					q := r.URL.Query()
-					values, ok := q["state_code"]
-					switch {
-					case tc.want == "" && ok:
-						t.Errorf("state_code: want no parameter, got %q", values)
-					case tc.want != "" && !ok:
-						t.Errorf("state_code: want %q, got no parameter", tc.want)
-					case tc.want != "" && values[0] != tc.want:
-						t.Errorf("state_code: want %q, got %q", tc.want, values[0])
-					}
-					if tc.name == "with search and status" {
-						if got := q.Get("search"); got != "Damrak" {
-							t.Errorf("search: want %q, got %q", "Damrak", got)
-						}
-						if got := q.Get("status"); got != "active" {
-							t.Errorf("status: want %q, got %q", "active", got)
-						}
+					if got := r.URL.Query(); !reflect.DeepEqual(got, tc.wantQuery) {
+						t.Errorf("upstream query: want %v, got %v", tc.wantQuery, got)
 					}
 					w.Header().Set("Content-Type", "application/json")
 					w.Write([]byte(mockDoohSettingsBody))
@@ -3778,6 +3776,7 @@ func TestLookups_ForwardPathAndQuery(t *testing.T) {
 		{"states encodes the code", "/api/lookup/states?country_code=N%26L", "/lookup/v1/states", url.Values{"country_code": {"N&L"}}, mockStatesBody},
 		{"states without country_code", "/api/lookup/states", "/lookup/v1/states", url.Values{}, mockStatesBody},
 		{"states with empty country_code", "/api/lookup/states?country_code=", "/lookup/v1/states", url.Values{}, mockStatesBody},
+		{"states with whitespace-only country_code", "/api/lookup/states?country_code=%20%09", "/lookup/v1/states", url.Values{}, mockStatesBody},
 		{"states drops other parameters", "/api/lookup/states?country_code=NL&country_id=5&sort=name", "/lookup/v1/states", url.Values{"country_code": {"NL"}}, mockStatesBody},
 	}
 
@@ -3824,30 +3823,46 @@ func TestLookups_ForwardPathAndQuery(t *testing.T) {
 // TestLookups_AcceptanceHeaderRoutesToAcceptanceUpstream: the catalogue is per instance, so a
 // lookup must reach the environment the request selected.
 func TestLookups_AcceptanceHeaderRoutesToAcceptanceUpstream(t *testing.T) {
-	for _, path := range []string{"/api/lookup/countries", "/api/lookup/states?country_code=NL"} {
-		t.Run(path, func(t *testing.T) {
+	tests := []struct {
+		path          string
+		upstreamPath  string
+		upstreamQuery string
+	}{
+		{"/api/lookup/countries", "/lookup/v1/countries", ""},
+		{"/api/lookup/states?country_code=NL", "/lookup/v1/states", "country_code=NL"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
 			production := mockUpstream(t, map[string]http.HandlerFunc{
 				"/lookup/v1/": func(w http.ResponseWriter, _ *http.Request) {
 					t.Error("production upstream must not be called for X-Api-Env: acceptance")
 				},
 			})
 			acceptanceCalled := false
+			var gotPath, gotQuery string
 			acceptance := mockUpstream(t, map[string]http.HandlerFunc{
-				"/lookup/v1/": func(w http.ResponseWriter, _ *http.Request) {
+				"/lookup/v1/": func(w http.ResponseWriter, r *http.Request) {
 					acceptanceCalled = true
+					gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
 					w.Header().Set("Content-Type", "application/json")
 					w.Write([]byte(`{}`))
 				},
 			})
 
 			app := appServerEnvs(t, production.URL, acceptance.URL)
-			resp := getLookup(t, app.URL, path, "acceptance")
+			resp := getLookup(t, app.URL, tc.path, "acceptance")
 
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("status: want 200, got %d", resp.StatusCode)
 			}
 			if !acceptanceCalled {
-				t.Error("upstream: want the acceptance mock to be called, it was not")
+				t.Fatal("upstream: want the acceptance mock to be called, it was not")
+			}
+			if gotPath != tc.upstreamPath {
+				t.Errorf("acceptance path: want %q, got %q", tc.upstreamPath, gotPath)
+			}
+			if gotQuery != tc.upstreamQuery {
+				t.Errorf("acceptance query: want %q, got %q", tc.upstreamQuery, gotQuery)
 			}
 		})
 	}

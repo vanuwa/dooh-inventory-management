@@ -116,7 +116,8 @@ type publisherPlacementsResponse struct {
 //     vendor" row back would fail on placement.dooh.multiplier.vendor.required.
 //     multiplier_source_type_id is a pointer for the same reason as the numeric group above.
 //
-// Changing either group to pointers would break both compensations at once.
+// Changing the int64 ids or the nullable strings (new ones included) to pointers would break both
+// compensations at once.
 type PlacementDoohItem struct {
 	ID                       int64    `json:"id"`
 	PublisherID              int64    `json:"publisher_id"`

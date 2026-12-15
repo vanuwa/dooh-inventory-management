@@ -58,6 +58,10 @@ Publishers  →  Publisher detail + Placements  →  Placement detail + Screens 
   the DOOH settings resource in the 360yield gateway. Without either, the confirmation dialog shows a
   `403` from upstream or the gateway — that is a permissions issue, not a bug. Everything else works
   with a normal account.
+- For the **Country** and **State** lists (the screen form and the DOOH Metadata country filter): the
+  role needs a gateway `api_resource` grant on each of `/lookup/v1/countries` and `/lookup/v1/states`
+  (SSP-1208). Without it those fields fall back to plain text inputs where the code is typed — also a
+  permissions issue, not a bug.
 - **Who can now take screens out of the auction.** The default soft delete is an ordinary screen edit
   (`PUT`, allowed for the `ADMINISTRATOR` *and* `PUBLISHER` modules), so any account that can edit a
   screen can now mark up to 1000 of them `deleted` in one confirmation — taking them out of the

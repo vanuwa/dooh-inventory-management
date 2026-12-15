@@ -9,6 +9,7 @@
 // so which round a rule landed in is not visible in the export surface.
 import { ACTIVE_BADGE_COLORS, INACTIVE_BADGE_COLORS } from '../constants/statusColors.js'
 import { isBlank } from './format.js'
+import { isStateCodeWellFormed, stateMatchesCountry } from './geoLookups.js'
 
 // Upstream's third status, spelled once: it is a filter option, a badge key, the value the
 // soft delete writes and the option the create dialog removes.
@@ -88,7 +89,7 @@ export function screenStatusBadge(status) {
 // stored string (`""` and `"   "` alike fail `@NotBlank`). Rows like that exist: the upstream
 // test suite has helpers that "simulate legacy/pre-existing data where the FK is null".
 //
-// `state_code` is the eleventh (SSP-1202): required on every POST and PUT, but by
+// `state_code` is the eleventh (SSP-1202), listed after `country_code` as the dialog shows it: required on every POST and PUT, but by
 // `PlacementDoohValidatorImpl` rather than the schema or a bean annotation, so its
 // `placement.dooh.state.code.required` *is* indexed (`dooh_settings[i].state_code`) and
 // `labelBatchErrors` could name the screen. It is pre-checked all the same, because the batch is
@@ -105,9 +106,9 @@ export const SOFT_DELETE_REQUIRED_FIELDS = [
   'lat',
   'lon',
   'country_code',
+  'state_code',
   'city',
   'allowed_content',
-  'state_code',
 ]
 
 // The required fields a row cannot supply. `isBlank` rather than the plain `null`/`''`
@@ -136,7 +137,7 @@ export function missingCurrencyPair(screen) {
   return []
 }
 
-// `PlacementDoohDto` carries eight bounds beside its `@NotNull`/`@NotBlank` set, and they fail the
+// `PlacementDoohDto` carries seven bounds beside its `@NotNull`/`@NotBlank` set, and they fail the
 // same way: they are bean-validation constraints, so they run at `@Valid @RequestBody` time, before
 // the controller body, and come back as a 400 reported on the bare property name (`lat`, `street`)
 // — bean-validation errors never carry the `dooh_settings[i]` index, even in a multi-row batch — so
@@ -159,9 +160,10 @@ export function missingCurrencyPair(screen) {
 // `validateSharedRules` can hold an out-of-range coordinate or an over-length player_id, and every
 // row written before SSP-1177 was held only to the old `cpm >= 0.0` floor (with `validatePositive`
 // rejecting 0) and to no audience bound at all — so a stored cpm below 0.01 or an audience over
-// 30,000,000 can still be carried by a soft delete. One such row takes the whole PUT down, so — like the currency pair — decide it here
-// from data already in hand rather than in an unattributable 400. The street bounds equal the
-// column widths, so a stored row cannot exceed them; those two only matter in the edit form.
+// 30,000,000 can still be carried by a soft delete. One such row takes the whole PUT down, so —
+// like the currency pair — decide it here from data already in hand rather than in an
+// unattributable 400. The street bounds equal the column widths, so a stored row cannot exceed
+// them; those two only matter in the edit form.
 //
 // Only *present* values are tested: an absent lat/lon/player_id is `missingRequiredFields`'s call,
 // and an absent cpm, avg_weekly_audience, street or street_number is legal; numeric 0 is a valid
@@ -269,18 +271,17 @@ export const NON_WRITTEN_KEYS = [
 // and for the same reason: upstream's PUT is a full overwrite — `applyScreenFields` writes
 // every column it is handed unconditionally (and `updateAll` writes `player_id` and
 // `device_id` beside it), so an absent key becomes NULL while an empty-string key becomes
-// ''. Seven *nullable* string columns — device_id, screen_img_url, region, zip, street,
-// street_number, currency_code — are plain non-omitempty Go strings in `PlacementDoohItem`, so
-// an upstream NULL already reaches us as "". (Seven other strings are non-omitempty too; those
-// seven are the ones that are nullable upstream, which is what makes them lossy.) Copying a row
-// whole would therefore rewrite up to seven NULL columns as '' on every soft delete, across up to
-// 1000 rows, each landing in that row's UPDATE history diff. Dropping empty keys is the
-// round-trip-faithful option.
+// ''. The *nullable* string columns upstream writes — device_id, screen_img_url, zip, street,
+// street_number, currency_code, player_name (SSP-1213) and state_code (SSP-1202) — are plain
+// non-omitempty Go strings in `PlacementDoohItem`, so an upstream NULL already reaches us as "".
+// Copying a row whole would therefore rewrite each such NULL column as '' on every soft delete,
+// across up to 1000 rows, each landing in that row's UPDATE history diff. Dropping empty keys is
+// the round-trip-faithful option. (`region` is a plain string too, but since SSP-1202 upstream
+// derives it from `state_code` and ignores it in a request body, so what is sent for it is moot.)
 //
-// `player_name` (SSP-1213) and `state_code` (SSP-1202) are nullable plain Go strings too, so they
-// follow the same rule. `player_name` is full-replace, so a stored name has to be carried back or
-// the PUT clears it — which this filter does, since only a blank one is dropped. A legacy row's
-// absent `state_code` arrives as "" and would be dropped, but such a row never gets this far:
+// `player_name` is full-replace, so a stored name has to be carried back or the PUT clears it —
+// which this filter does, since only a blank one is dropped. A legacy row's absent `state_code`
+// arrives as "" and would be dropped, but such a row never gets this far:
 // `partitionSoftDeletable` blocks it as missing a required field.
 //
 // Every nullable *numeric* column is a pointer in `PlacementDoohItem` and arrives as null,
@@ -294,18 +295,89 @@ export const NON_WRITTEN_KEYS = [
 // This shapes the body only; whether a row *can* be sent is `partitionSoftDeletable`.
 //
 // Never mutates its input — the caller's rows are the dialog's live selection snapshot.
+//
+// Deliberately NOT `isBlank`, here or in `saveRow`: trimming would turn stored whitespace in a
+// nullable, non-required column into a NULL write, which is the very loss this filter avoids.
+const isEmptyValue = v => v == null || v === ''
+
 export function softDeleteBody(screens) {
   const rows = screens.map(screen => {
     const row = Object.fromEntries(
-      // Deliberately NOT `isBlank`: trimming here would turn stored whitespace in a nullable,
-      // non-required column into a NULL write, which is the very loss this filter avoids.
-      Object.entries(screen).filter(([k, v]) => !NON_WRITTEN_KEYS.includes(k) && v != null && v !== '')
+      Object.entries(screen).filter(([k, v]) => !NON_WRITTEN_KEYS.includes(k) && !isEmptyValue(v))
     )
     row.status = DELETED_STATUS
     return row
   })
   return { dooh_settings: rows }
 }
+
+// The row the edit dialog's Save sends (one element of `dooh_settings`), from the coerced form
+// values and the stored row the dialog opened on. `NON_WRITTEN_KEYS` are left out whatever they
+// hold, for the same reasons as in `softDeleteBody`. Unlike the soft delete, a blank value is kept
+// when it *replaced* a stored one: that is the user clearing a field, and since the PUT is a full
+// overwrite, sending the blank (or omitting it) is how the column gets cleared — keeping it makes
+// the intent explicit. A blank that was blank already is dropped, as in `softDeleteBody`, so
+// opening and saving a screen does not rewrite its NULL columns as ''.
+export function saveRow(updated, stored) {
+  return Object.fromEntries(
+    Object.entries(updated).filter(([k, v]) =>
+      !NON_WRITTEN_KEYS.includes(k) && (!isEmptyValue(v) || !isEmptyValue(stored?.[k]))
+    )
+  )
+}
+
+// The edit/create form's field errors: `true` for a missing required field, `'range'` for an
+// out-of-range one, and `'format'` / `'mismatch'` for a bad `state_code`. `requiredFields` is the
+// form's own required set (it includes the cpm/currency pair, which the soft delete does not).
+//
+// Required is trimmed, not a bare `=== ''`: player_id, venue_type_tax, country_code, city and
+// allowed_content are `@NotBlank` upstream, so a whitespace-only value is rejected by `@Valid` — a
+// 400 reported on the bare property name, naming no screen. `outOfRangeFields` is the same rule set
+// the bulk soft delete pre-checks, for the same reason. `player_name` is form-only — see
+// `playerNameTooLong`. The two state checks mirror upstream's `validateStateCode` order: a
+// malformed code is `placement.dooh.state.code.invalid` whatever the country, and only a
+// well-formed one is compared with a non-blank country (`...state.code.country.mismatch`, which
+// upstream also skips for a blank country_code — that is its own required-field gap).
+export function screenFormErrors(values, requiredFields) {
+  const errors = {}
+  for (const field of requiredFields) {
+    if (isBlank(values[field])) errors[field] = true
+  }
+  for (const field of outOfRangeFields(values)) errors[field] = 'range'
+  if (playerNameTooLong(values)) errors.player_name = 'range'
+  if (!isBlank(values.state_code)) {
+    if (!isStateCodeWellFormed(values.state_code)) errors.state_code = 'format'
+    else if (!isBlank(values.country_code) && !stateMatchesCountry(values.state_code, values.country_code)) {
+      errors.state_code = 'mismatch'
+    }
+  }
+  return errors
+}
+
+// The sentence(s) shown above the form for `screenFormErrors`' result. Missing, out-of-range and
+// bad-state errors read differently to a user, so the message names which happened, and the
+// bounds are quoted from the constants above rather than from a copy.
+export function validationMessage(errors) {
+  const parts = []
+  if (Object.values(errors).some(reason => reason === true)) parts.push('Please fill in all required fields (marked with *).')
+  if (errors.state_code === 'format') parts.push('State code must be an ISO 3166-2 code: the two-letter country code, a dash and one to three letters or digits (e.g. NL-NH).')
+  if (errors.state_code === 'mismatch') parts.push('State code must belong to the selected country (its first two letters must equal the country code).')
+  const outOfRange = Object.keys(errors).filter(field => errors[field] === 'range')
+  if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM at least ${MIN_CPM}, avg weekly audience between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}, player name at most ${MAX_PLAYER_NAME_LENGTH} characters.`)
+  return parts.join(' ')
+}
+
+// The Screens CSV export's columns, in order: the stored row's fields as the grid and the view
+// modal read them, with placement_name after placement_id, player_name after player_id,
+// state_code after country_code and the multiplier fields at the end.
+export const SCREEN_CSV_COLUMNS = [
+  'id', 'publisher_id', 'placement_id', 'placement_name', 'player_id', 'player_name', 'status',
+  'device_id', 'screen_img_url', 'orientation', 'resolution_width', 'resolution_height',
+  'venue_type_id', 'venue_type_tax', 'lat', 'lon', 'country_code', 'state_code', 'region', 'city',
+  'zip', 'street', 'street_number', 'width', 'height', 'min_duration', 'max_duration',
+  'avg_weekly_audience', 'cpm', 'currency_code', 'allowed_content',
+  'multiplier_source_type_id', 'multiplier_source_type_name', 'multiplier_vendor',
+]
 
 // The one place the two delete modes diverge, lifted out of the dialog so the branch is
 // testable: the soft delete is a PUT carrying the checked rows, the permanent one a DELETE

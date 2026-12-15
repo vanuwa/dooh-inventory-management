@@ -13,11 +13,14 @@ import {
   outOfRangeFields,
   playerNameTooLong,
   NON_WRITTEN_KEYS,
-  PATH_OWNED_KEYS,
   MIN_CPM,
   AVG_WEEKLY_AUDIENCE_BOUNDS,
   MAX_PLAYER_NAME_LENGTH,
   DELETED_STATUS,
+  saveRow,
+  screenFormErrors,
+  validationMessage,
+  SCREEN_CSV_COLUMNS,
 } from './screenStatus.js'
 
 // Modelled on a real PlacementDoohItem payload: the seven nullable plain Go strings arrive
@@ -276,7 +279,7 @@ describe('missingRequiredFields', () => {
   it('covers exactly the eleven fields upstream requires — state_code since SSP-1202', () => {
     expect(SOFT_DELETE_REQUIRED_FIELDS).toEqual([
       'player_id', 'resolution_width', 'resolution_height', 'venue_type_id', 'venue_type_tax',
-      'lat', 'lon', 'country_code', 'city', 'allowed_content', 'state_code',
+      'lat', 'lon', 'country_code', 'state_code', 'city', 'allowed_content',
     ])
   })
 
@@ -427,7 +430,7 @@ describe('missingCurrencyPair', () => {
   })
 })
 
-// Exported in its own right because the single-screen edit dialog runs it too: the same six
+// Exported in its own right because the single-screen edit dialog runs it too: the same seven
 // bean-validation bounds fail the same unattributable way on a one-row PUT.
 describe('outOfRangeFields', () => {
   it('reports nothing for a row inside every bound', () => {
@@ -445,7 +448,6 @@ describe('outOfRangeFields', () => {
   })
 
   it('reports a cpm below 0.01 — zero now included — and accepts the inclusive floor (SSP-1177)', () => {
-    expect(MIN_CPM).toBe(0.01)
     expect(outOfRangeFields(fixtureScreen({ cpm: -0.01, currency_code: 'EUR' }))).toEqual(['cpm'])
     expect(outOfRangeFields(fixtureScreen({ cpm: 0, currency_code: 'EUR' }))).toEqual(['cpm'])
     expect(outOfRangeFields(fixtureScreen({ cpm: 0.009, currency_code: 'EUR' }))).toEqual(['cpm'])
@@ -458,7 +460,6 @@ describe('outOfRangeFields', () => {
   })
 
   it('accepts an avg_weekly_audience of 0 and 30,000,000 and rejects -1 and 30,000,001 (SSP-1177)', () => {
-    expect(AVG_WEEKLY_AUDIENCE_BOUNDS).toEqual([0, 30_000_000])
     expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 0 }))).toEqual([])
     expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 30_000_000 }))).toEqual([])
     expect(outOfRangeFields(fixtureScreen({ avg_weekly_audience: 1234.5 }))).toEqual([])
@@ -513,7 +514,6 @@ describe('outOfRangeFields', () => {
 // Form-only: upstream trims before measuring and reports a too-long name indexed.
 describe('playerNameTooLong', () => {
   it('measures after trimming — 255 characters with surrounding spaces is fine', () => {
-    expect(MAX_PLAYER_NAME_LENGTH).toBe(255)
     expect(playerNameTooLong({ player_name: 'n'.repeat(255) })).toBe(false)
     expect(playerNameTooLong({ player_name: `  ${'n'.repeat(255)}\t ` })).toBe(false)
   })
@@ -531,13 +531,152 @@ describe('playerNameTooLong', () => {
   })
 })
 
+// The written-key rule is asserted through the two bodies that apply it, not against a copy of
+// the list: every key that must stay out is checked in both, each holding a non-blank value.
 describe('NON_WRITTEN_KEYS', () => {
-  it('is the path-owned pair plus the kept-when-omitted multiplier pair and the read-only names', () => {
-    expect(NON_WRITTEN_KEYS).toEqual([
-      'publisher_id', 'placement_id',
-      'multiplier_source_type_id', 'multiplier_vendor', 'placement_name', 'multiplier_source_type_name',
-    ])
-    expect(PATH_OWNED_KEYS).toEqual(['publisher_id', 'placement_id'])
+  const ownedAndReadOnly = {
+    publisher_id: 12, placement_id: 34, placement_name: 'Amsterdam DOOH',
+    multiplier_source_type_id: 1, multiplier_source_type_name: 'Measurement Vendor Provided', multiplier_vendor: 'vistarmedia.com',
+  }
+
+  it('keeps every one of them out of the soft delete and the Save alike, set or not', () => {
+    const screen = fixtureScreen(ownedAndReadOnly)
+    const [deleteRow] = softDeleteBody([screen]).dooh_settings
+    const save = saveRow(screen, screen)
+    for (const key of Object.keys(ownedAndReadOnly)) {
+      expect(deleteRow).not.toHaveProperty(key)
+      expect(save).not.toHaveProperty(key)
+    }
+    expect(NON_WRITTEN_KEYS).toHaveLength(Object.keys(ownedAndReadOnly).length)
+  })
+})
+
+describe('saveRow', () => {
+  it('drops NON_WRITTEN_KEYS even when non-blank and changed', () => {
+    const stored = fixtureScreen({ placement_name: 'Old', multiplier_vendor: 'a.com', multiplier_source_type_id: 1 })
+    const row = saveRow({ ...stored, publisher_id: 99, placement_name: 'New', multiplier_vendor: 'b.com' }, stored)
+    for (const key of NON_WRITTEN_KEYS) expect(row).not.toHaveProperty(key)
+  })
+
+  it('drops a key that is blank now and was blank when stored', () => {
+    const stored = fixtureScreen()
+    const row = saveRow({ ...stored }, stored)
+    for (const key of ['device_id', 'zip', 'street', 'currency_code', 'cpm', 'height']) {
+      expect(row).not.toHaveProperty(key)
+    }
+  })
+
+  it('keeps a blank that replaced a stored value — that is the user clearing the field', () => {
+    const stored = fixtureScreen({ zip: '1012 LG', player_name: 'Lobby screen', height: 200 })
+    const row = saveRow({ ...stored, zip: '', player_name: '', height: null }, stored)
+    expect(row.zip).toBe('')
+    expect(row.player_name).toBe('')
+    expect(row).toHaveProperty('height', null)
+  })
+
+  it('round-trips player_name and state_code, and keeps numeric zeroes', () => {
+    const stored = fixtureScreen({ player_name: 'Lobby screen' })
+    const row = saveRow({ ...stored, state_code: 'NL-ZH' }, stored)
+    expect(row.player_name).toBe('Lobby screen')
+    expect(row.state_code).toBe('NL-ZH')
+    expect(row.lat).toBe(0)
+    expect(row.width).toBe(0)
+    expect(row.id).toBe(4711)
+  })
+
+  it('does not mutate either input', () => {
+    const stored = fixtureScreen()
+    const updated = { ...stored, zip: '1012 LG' }
+    const before = [JSON.stringify(stored), JSON.stringify(updated)]
+    saveRow(updated, stored)
+    expect([JSON.stringify(stored), JSON.stringify(updated)]).toEqual(before)
+  })
+})
+
+describe('screenFormErrors', () => {
+  const required = new Set([...SOFT_DELETE_REQUIRED_FIELDS, 'cpm', 'currency_code'])
+  const valid = () => fixtureScreen({ cpm: 1, currency_code: 'USD' })
+
+  it('reports nothing for a valid form', () => {
+    expect(screenFormErrors(valid(), required)).toEqual({})
+  })
+
+  it('marks a blank or whitespace-only required field true', () => {
+    expect(screenFormErrors({ ...valid(), city: '  ', cpm: '' }, required)).toEqual({ city: true, cpm: true })
+  })
+
+  it('marks out-of-range fields and a too-long player name as range', () => {
+    expect(screenFormErrors({ ...valid(), lat: 91, cpm: 0, player_name: 'n'.repeat(256) }, required))
+      .toEqual({ lat: 'range', cpm: 'range', player_name: 'range' })
+  })
+
+  it('reports a blank state only as missing, never as a mismatch', () => {
+    expect(screenFormErrors({ ...valid(), state_code: '' }, required)).toEqual({ state_code: true })
+  })
+
+  it('skips the mismatch for a blank country — that is its own required-field gap', () => {
+    expect(screenFormErrors({ ...valid(), country_code: '' }, required)).toEqual({ country_code: true })
+  })
+
+  it('marks a state of another country as a mismatch', () => {
+    expect(screenFormErrors({ ...valid(), state_code: 'DE-BY' }, required)).toEqual({ state_code: 'mismatch' })
+  })
+
+  it('accepts a lower-case state of the same country', () => {
+    expect(screenFormErrors({ ...valid(), state_code: 'nl-nh', country_code: 'nl' }, required)).toEqual({})
+  })
+
+  it('marks a malformed state as format, before and instead of the country comparison', () => {
+    expect(screenFormErrors({ ...valid(), state_code: 'NLNH' }, required)).toEqual({ state_code: 'format' })
+    expect(screenFormErrors({ ...valid(), state_code: 'DE-BAYERN' }, required)).toEqual({ state_code: 'format' })
+    // upstream checks the pattern even when country_code is blank
+    expect(screenFormErrors({ ...valid(), state_code: 'NLNH', country_code: '' }, required))
+      .toEqual({ state_code: 'format', country_code: true })
+  })
+})
+
+describe('validationMessage', () => {
+  it('is empty for no errors', () => {
+    expect(validationMessage({})).toBe('')
+  })
+
+  it('names the required-field gap', () => {
+    expect(validationMessage({ city: true })).toBe('Please fill in all required fields (marked with *).')
+  })
+
+  it('explains a malformed state and a mismatched state differently', () => {
+    expect(validationMessage({ state_code: 'format' })).toContain('ISO 3166-2')
+    expect(validationMessage({ state_code: 'format' })).not.toContain('selected country')
+    expect(validationMessage({ state_code: 'mismatch' })).toContain('must belong to the selected country')
+  })
+
+  it('lists the out-of-range fields and quotes the bounds from the exported constants', () => {
+    const message = validationMessage({ cpm: 'range', avg_weekly_audience: 'range', player_name: 'range' })
+    expect(message).toContain('Out of range: cpm, avg_weekly_audience, player_name')
+    expect(message).toContain(`CPM at least ${MIN_CPM}`)
+    expect(message).toContain(`between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}`)
+    expect(message).toContain(`player name at most ${MAX_PLAYER_NAME_LENGTH} characters`)
+  })
+
+  it('combines every kind in one message', () => {
+    const message = validationMessage({ city: true, state_code: 'mismatch', lat: 'range' })
+    expect(message).toMatch(/^Please fill in .* State code must belong .* Out of range: lat/)
+  })
+})
+
+describe('SCREEN_CSV_COLUMNS', () => {
+  const after = (a, b) => SCREEN_CSV_COLUMNS.indexOf(a) === SCREEN_CSV_COLUMNS.indexOf(b) + 1
+
+  it('places each new column next to the field it belongs with, and the multiplier fields last', () => {
+    expect(after('placement_name', 'placement_id')).toBe(true)
+    expect(after('player_name', 'player_id')).toBe(true)
+    expect(after('state_code', 'country_code')).toBe(true)
+    expect(SCREEN_CSV_COLUMNS.slice(-3)).toEqual(['multiplier_source_type_id', 'multiplier_source_type_name', 'multiplier_vendor'])
+  })
+
+  it('exports every field a stored row carries, once', () => {
+    const row = fixtureScreen({ player_name: '', placement_name: '', multiplier_source_type_id: null, multiplier_source_type_name: '', multiplier_vendor: '' })
+    expect([...SCREEN_CSV_COLUMNS].sort()).toEqual(Object.keys(row).sort())
   })
 })
 

@@ -13,14 +13,13 @@ import { tabStyles } from '../styles/tabs.js'
 import { tableStyles } from '../styles/tables.js'
 import { useDebounce } from '../hooks/useDebounce.js'
 import { formatApiError, labelBatchErrors } from '../utils/formatApiError.js'
-import { fmtStreet, isBlank } from '../utils/format.js'
+import { fmtStreet } from '../utils/format.js'
 import {
-  SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, NON_WRITTEN_KEYS, screensQuery, outOfRangeFields, playerNameTooLong,
-  MAX_PLAYER_ID_LENGTH, LAT_BOUNDS, LON_BOUNDS, MAX_STREET_LENGTH, MAX_STREET_NUMBER_LENGTH,
-  MIN_CPM, AVG_WEEKLY_AUDIENCE_BOUNDS, MAX_PLAYER_NAME_LENGTH,
+  SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, SCREEN_CSV_COLUMNS, screensQuery, saveRow,
+  screenFormErrors, validationMessage,
 } from '../utils/screenStatus.js'
 import {
-  canonicalCountryCode, canonicalStateCode, countrySelectOptions, stateSelectOptions, stateMatchesCountry, stateCodeAfterCountryChange,
+  canonicalCountryCode, canonicalStateCode, countrySelectOptions, stateSelectOptions, stateCodeAfterCountryChange, statesPath,
 } from '../utils/geoLookups.js'
 import { useCountries, useStates } from '../hooks/useGeoLookups.js'
 
@@ -101,17 +100,6 @@ const FORM_HIDDEN_FIELDS = new Set(['orientation', 'device_id', 'region'])
 function optionsFor(field, createMode) {
   if (field === 'status' && createMode) return CREATE_STATUS_OPTIONS
   return FIELD_OPTIONS[field]
-}
-
-// Missing required fields and out-of-range ones are both reported as red inputs, but they read
-// differently to a user, so the message names which happened.
-function validationMessage(errors) {
-  const parts = []
-  if (Object.values(errors).some(reason => reason === true)) parts.push('Please fill in all required fields (marked with *).')
-  const outOfRange = Object.keys(errors).filter(field => errors[field] === 'range')
-  if (errors.state_code === 'mismatch') parts.push('State code must belong to the selected country (its first two letters must equal the country code).')
-  if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM at least ${MIN_CPM}, avg weekly audience between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}, player name at most ${MAX_PLAYER_NAME_LENGTH} characters.`)
-  return parts.join(' ')
 }
 
 function coerceTypes(vals) {
@@ -391,7 +379,7 @@ export default function PlacementDetail() {
         total = data.total ?? all.length
         p++
       }
-      const cols = ['id', 'publisher_id', 'placement_id', 'placement_name', 'player_id', 'player_name', 'status', 'device_id', 'screen_img_url', 'orientation', 'resolution_width', 'resolution_height', 'venue_type_id', 'venue_type_tax', 'lat', 'lon', 'country_code', 'state_code', 'region', 'city', 'zip', 'street', 'street_number', 'width', 'height', 'min_duration', 'max_duration', 'avg_weekly_audience', 'cpm', 'currency_code', 'allowed_content', 'multiplier_source_type_id', 'multiplier_source_type_name', 'multiplier_vendor']
+      const cols = SCREEN_CSV_COLUMNS
       const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
       const csv = [cols.join(','), ...all.map(row => cols.map(c => esc(row[c])).join(','))].join('\n')
       const now = new Date()
@@ -443,27 +431,9 @@ export default function PlacementDetail() {
     setSaveError('')
   }
 
-  // Trimmed, not a bare `=== ''`: player_id, venue_type_tax, country_code, city and
-  // allowed_content are `@NotBlank` upstream, so a whitespace-only value is rejected by
-  // `@Valid` — a 400 reported on the bare property name, naming no screen.
-  //
-  // `outOfRangeFields` is the same rule set the bulk soft delete pre-checks, and for the same
-  // reason: lat/lon/player_id/street/street_number/cpm/avg_weekly_audience carry bean-validation
-  // bounds that fail that identical unattributable way, so this form decides them from data already
-  // in hand rather than sending a value that comes back as a 400 naming no screen.
+  // the rules and the reasons for each live in `screenFormErrors` (utils/screenStatus.js)
   function validateFields(values) {
-    const errors = {}
-    for (const field of REQUIRED_FIELDS) {
-      if (isBlank(values[field])) errors[field] = true
-    }
-    for (const field of outOfRangeFields(values)) errors[field] = 'range'
-    // form-only: upstream reports this one indexed — see `playerNameTooLong`
-    if (playerNameTooLong(values)) errors.player_name = 'range'
-    // upstream's placement.dooh.state.code.country.mismatch (SSP-1202), which it also skips when
-    // country_code is blank — that is reported as its own required-field gap
-    if (!isBlank(values.state_code) && !isBlank(values.country_code) &&
-        !stateMatchesCountry(values.state_code, values.country_code)) errors.state_code = 'mismatch'
-    return errors
+    return screenFormErrors(values, REQUIRED_FIELDS)
   }
 
   async function handleCreate() {
@@ -511,17 +481,8 @@ export default function PlacementDetail() {
     setSaveLoading(true)
     setSaveError('')
     const updated = coerceTypes(editValues)
-    // NON_WRITTEN_KEYS are left out for the same reasons the bulk soft delete leaves them out:
-    // upstream overwrites the path-owned pair from the path (sending a drifted — or
-    // NULL-decoded-to-0 — value only earns a `placement.dooh.publisher.id.mismatch`), keeps the
-    // multiplier pair when it is omitted (echoing a stored type-1-without-vendor row back earns
-    // `placement.dooh.multiplier.vendor.required`), and ignores the read-only names.
-    const payload = Object.fromEntries(
-      Object.entries(updated).filter(([k, v]) =>
-        !NON_WRITTEN_KEYS.includes(k) &&
-        ((v != null && v !== '') || (selectedScreen[k] != null && selectedScreen[k] !== ''))
-      )
-    )
+    // which keys are sent, and why, is `saveRow`'s call (utils/screenStatus.js)
+    const payload = saveRow(updated, selectedScreen)
     const body = { dooh_settings: [payload] }
     try {
       const res = await apiFetch(
@@ -660,7 +621,7 @@ export default function PlacementDetail() {
                 ))}
               </select>
               <input
-                style={s.stateCodeInput}
+                style={s_stateCodeInput}
                 type="text"
                 placeholder="State code (e.g. NL-NH)"
                 aria-label="Filter by state code"
@@ -878,9 +839,19 @@ export default function PlacementDetail() {
                               ? (field === 'country_code'
                                   ? <CountryCodeInput
                                       value={editValues.country_code}
-                                      onChange={code => {
-                                        setEditValues(prev => ({ ...prev, country_code: code, state_code: stateCodeAfterCountryChange(prev.state_code, code) }))
-                                        if (validationErrors[field]) setValidationErrors(prev => { const n = { ...prev }; delete n[field]; return n })
+                                      onChange={(code, { typed = false } = {}) => {
+                                        const stateCode = stateCodeAfterCountryChange(editValues.state_code, code, { typed })
+                                        setEditValues(prev => ({ ...prev, country_code: code, state_code: stateCode }))
+                                        // a cleared state no longer carries the mismatch it may have been flagged with
+                                        const stateCleared = stateCode !== editValues.state_code
+                                        if (validationErrors[field] || (stateCleared && validationErrors.state_code)) {
+                                          setValidationErrors(prev => {
+                                            const n = { ...prev }
+                                            delete n[field]
+                                            if (stateCleared) delete n.state_code
+                                            return n
+                                          })
+                                        }
                                       }}
                                       style={validationErrors[field] ? s_editInputError : s.editInput}
                                     />
@@ -966,13 +937,14 @@ export default function PlacementDetail() {
 // Country Code picker, backed by the countries lookup. Its controlled value is the catalogue's
 // own code, so a legacy lower-case `nl` selects `NL`; a code the catalogue does not list stays
 // selected and labelled as such. If the lookup fails (a gateway 403, say) the form falls back to
-// the free-text input it had before, so it stays usable.
+// the free-text input it had before, so it stays usable; that input reports every keystroke, so it
+// marks its changes `typed` and the form clears a state only once a complete code is typed.
 function CountryCodeInput({ value, onChange, style }) {
   const { countries, error } = useCountries()
   if (error) {
     return (
       <>
-        <input type="text" value={value ?? ''} onChange={e => onChange(e.target.value)} style={style} />
+        <input type="text" value={value ?? ''} onChange={e => onChange(e.target.value, { typed: true })} style={style} />
         <p style={s.fieldNote}>The country list could not be loaded — type the two-letter code (e.g. NL).</p>
       </>
     )
@@ -989,11 +961,11 @@ function CountryCodeInput({ value, onChange, style }) {
 
 // State Code picker for the form's country, backed by the states lookup; the option values are
 // the catalogue's `iso_code`, exactly what upstream wants as `state_code` (SSP-1208). Falls back
-// to a text input when the lookup fails, like the country picker.
+// to a text input when the lookup fails, like the country picker. `useStates` normalises the code
+// itself, and fetches nothing until it is a complete two-letter one (`statesPath`).
 function StateCodeInput({ value, countryCode, onChange, style }) {
-  const { countries } = useCountries()
-  const country = canonicalCountryCode(countries, countryCode)
-  const { states, loading, error } = useStates(country)
+  const { states, loading, error } = useStates(countryCode)
+  const hasCountry = statesPath(countryCode) != null
   if (error) {
     return (
       <>
@@ -1002,10 +974,10 @@ function StateCodeInput({ value, countryCode, onChange, style }) {
       </>
     )
   }
-  if (!country || loading) {
+  if (!hasCountry || loading) {
     return (
       <select value="" disabled style={style}>
-        <option value="">{country ? 'Loading states…' : 'Select a country first'}</option>
+        <option value="">{hasCountry ? 'Loading states…' : 'Select a country first'}</option>
       </select>
     )
   }
@@ -1054,15 +1026,6 @@ const s = {
     color: '#111827',
     outline: 'none',
   },
-  stateCodeInput: {
-    width: 170,
-    padding: '0.4375rem 0.75rem',
-    border: '1px solid #d1d5db',
-    borderRadius: 4,
-    fontSize: '0.875rem',
-    color: '#111827',
-    outline: 'none',
-  },
   createBtn: { padding: '0.4375rem 1rem', background: '#2f855a', color: '#fff', border: 'none', borderRadius: 4, cursor: 'pointer', fontSize: '0.875rem', fontWeight: 500 },
   csvBtn: { padding: '0.4375rem 1rem', background: '#fff', color: '#1a1a2e', border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', fontSize: '0.875rem', display: 'inline-flex', alignItems: 'center', gap: '0.375rem' },
   refreshBtn: { padding: '0.375rem 0.75rem', background: '#fff', color: '#374151', border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', fontSize: '0.8125rem', marginLeft: 'auto' },
@@ -1101,6 +1064,7 @@ const s = {
 }
 
 const s_editInputError = { ...s.editInput, borderColor: '#e53e3e', outline: '1px solid #e53e3e' }
+const s_stateCodeInput = { ...s.searchInput, flex: 'none', width: 170 }
 
 const s_deleteBtnDisabled = { ...s.deleteBtn, background: '#fca5a5', cursor: 'not-allowed' }
 const s_createBtnDisabled = { ...s.createBtn, background: '#9ebfae', cursor: 'not-allowed' }

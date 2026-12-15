@@ -343,15 +343,10 @@ export default function DoohMetadata() {
 // Country filter, backed by the countries lookup. A select emits discrete values, so the page
 // uses `country` undebounced. Its controlled value is the catalogue's own code, so an old shared
 // `?country=nl` link selects `NL`; the URL and the request keep the value as it came, as before.
-// If the lookup fails (a gateway 403, say) it falls back to the free-text input it replaced; a
-// two-letter code costs at most one superseded request, which the fetch effects abort.
+// If the lookup fails (a gateway 403, say) it falls back to the free-text input it replaced.
 function CountryFilter({ value, onChange, style }) {
   const { countries, error } = useCountries()
-  if (error) {
-    return (
-      <input style={style} placeholder="Country code (e.g. NL)" value={value} onChange={e => onChange(e.target.value)} />
-    )
-  }
+  if (error) return <CountryTextFilter value={value} onChange={onChange} style={style} />
   return (
     <select style={style} value={canonicalCountryCode(countries, value)} onChange={e => onChange(e.target.value)}>
       <option value="">All countries</option>
@@ -360,6 +355,20 @@ function CountryFilter({ value, onChange, style }) {
       ))}
     </select>
   )
+}
+
+// The text fallback debounces its own keystrokes (300ms, as the old text filter did) before
+// reporting them: every change of `country` resets the page, rewrites the URL and refetches the
+// table and the map, and although the browser aborts the superseded fetches, the Go proxy and
+// upstream still run each of them to completion. `value` seeds the input once; the page never
+// changes `country` from outside while the fallback is shown.
+function CountryTextFilter({ value, onChange, style }) {
+  const [text, setText] = useState(value)
+  const debounced = useDebounce(text, 300)
+  useEffect(() => {
+    if (debounced !== value) onChange(debounced)
+  }, [debounced, value, onChange])
+  return <input style={style} placeholder="Country code (e.g. NL)" value={text} onChange={e => setText(e.target.value)} />
 }
 
 const s = {
