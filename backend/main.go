@@ -52,6 +52,8 @@ func newHandler(cfg *config.Config) http.Handler {
 	mux.HandleFunc("GET /api/publishers/{publisherId}/bulk-upload-jobs", bulkUploadJobsHandler.ListJobs)
 	mux.HandleFunc("POST /api/publishers/{publisherId}/bulk-upload-jobs", bulkUploadJobsHandler.CreateJob)
 	mux.HandleFunc("GET /api/dooh-metadata", doohMetadataHandler.DoohMetadata)
+	mux.HandleFunc("GET /api/lookup/countries", proxyHandler.Countries)
+	mux.HandleFunc("GET /api/lookup/states", proxyHandler.States)
 
 	return corsMiddleware(cfg.FrontendOrigin, apiEnvMiddleware(cfg, readOnlyMiddleware(mux)))
 }

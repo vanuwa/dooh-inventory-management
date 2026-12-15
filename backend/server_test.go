@@ -3737,3 +3737,154 @@ func TestDoohMetadata_UnparseableUpstreamBody(t *testing.T) {
 		})
 	}
 }
+
+// --- Lookups ---
+
+const (
+	mockCountriesBody = `{"countries":[{"id":1,"code":"DE","name":"Germany"},{"id":2,"code":"NL","name":"The Netherlands"}]}`
+	mockStatesBody    = `{"states":[{"id":2001,"name":"Noord-Brabant","code":"NB","iso_code":"NL-NB","country_id":2,"country_code":"NL"},{"id":2002,"name":"Noord-Holland","code":"NH","iso_code":"NL-NH","country_id":2,"country_code":"NL"}]}`
+)
+
+// getLookup issues an authenticated GET against the app, optionally naming an environment.
+func getLookup(t *testing.T, appURL, pathAndQuery, env string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, appURL+pathAndQuery, nil)
+	req.Header.Set("X-Access-Token", "mock-access-token")
+	if env != "" {
+		req.Header.Set("X-Api-Env", env)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+// TestLookups_ForwardPathAndQuery pins what reaches upstream: the countries route forwards no
+// parameter at all, and the states route forwards a non-empty country_code and nothing else.
+func TestLookups_ForwardPathAndQuery(t *testing.T) {
+	tests := []struct {
+		name         string
+		path         string
+		upstreamPath string
+		wantQuery    url.Values
+		body         string
+	}{
+		{"countries", "/api/lookup/countries", "/lookup/v1/countries", url.Values{}, mockCountriesBody},
+		{"countries drops every parameter", "/api/lookup/countries?search=nl&code=NL&sort=-name", "/lookup/v1/countries", url.Values{}, mockCountriesBody},
+		{"states with country_code", "/api/lookup/states?country_code=NL", "/lookup/v1/states", url.Values{"country_code": {"NL"}}, mockStatesBody},
+		{"states keeps the code verbatim", "/api/lookup/states?country_code=nl", "/lookup/v1/states", url.Values{"country_code": {"nl"}}, mockStatesBody},
+		{"states encodes the code", "/api/lookup/states?country_code=N%26L", "/lookup/v1/states", url.Values{"country_code": {"N&L"}}, mockStatesBody},
+		{"states without country_code", "/api/lookup/states", "/lookup/v1/states", url.Values{}, mockStatesBody},
+		{"states with empty country_code", "/api/lookup/states?country_code=", "/lookup/v1/states", url.Values{}, mockStatesBody},
+		{"states drops other parameters", "/api/lookup/states?country_code=NL&country_id=5&sort=name", "/lookup/v1/states", url.Values{"country_code": {"NL"}}, mockStatesBody},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			upstream := mockUpstream(t, map[string]http.HandlerFunc{
+				tc.upstreamPath: func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					if auth := r.Header.Get("Authorization"); auth != "Bearer mock-access-token" {
+						t.Errorf("Authorization: want %q, got %q", "Bearer mock-access-token", auth)
+					}
+					if got := r.URL.Query(); !reflect.DeepEqual(got, tc.wantQuery) {
+						t.Errorf("upstream query: want %v, got %v", tc.wantQuery, got)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(tc.body))
+				},
+			})
+
+			app := appServer(t, upstream.URL)
+			resp := getLookup(t, app.URL, tc.path, "")
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status: want 200, got %d", resp.StatusCode)
+			}
+			if !called {
+				t.Fatalf("upstream %s was not called", tc.upstreamPath)
+			}
+			if got := resp.Header.Get("Vary"); got != "X-Api-Env" {
+				t.Errorf("Vary: want %q, got %q", "X-Api-Env", got)
+			}
+			if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type: want application/json, got %q", ct)
+			}
+			got, _ := io.ReadAll(resp.Body)
+			if string(got) != tc.body {
+				t.Errorf("body: want %s, got %s", tc.body, got)
+			}
+		})
+	}
+}
+
+// TestLookups_AcceptanceHeaderRoutesToAcceptanceUpstream: the catalogue is per instance, so a
+// lookup must reach the environment the request selected.
+func TestLookups_AcceptanceHeaderRoutesToAcceptanceUpstream(t *testing.T) {
+	for _, path := range []string{"/api/lookup/countries", "/api/lookup/states?country_code=NL"} {
+		t.Run(path, func(t *testing.T) {
+			production := mockUpstream(t, map[string]http.HandlerFunc{
+				"/lookup/v1/": func(w http.ResponseWriter, _ *http.Request) {
+					t.Error("production upstream must not be called for X-Api-Env: acceptance")
+				},
+			})
+			acceptanceCalled := false
+			acceptance := mockUpstream(t, map[string]http.HandlerFunc{
+				"/lookup/v1/": func(w http.ResponseWriter, _ *http.Request) {
+					acceptanceCalled = true
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(`{}`))
+				},
+			})
+
+			app := appServerEnvs(t, production.URL, acceptance.URL)
+			resp := getLookup(t, app.URL, path, "acceptance")
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status: want 200, got %d", resp.StatusCode)
+			}
+			if !acceptanceCalled {
+				t.Error("upstream: want the acceptance mock to be called, it was not")
+			}
+		})
+	}
+}
+
+// TestLookups_ProxiesUpstreamError: a 400 (bad sort) or a gateway 403 (missing api_resource
+// grant) must reach the browser with its status and body unchanged, so the failure is visible.
+func TestLookups_ProxiesUpstreamError(t *testing.T) {
+	const errBody = `{"type":"BadRequestApiException","messages":[{"description":"Invalid sort value"}]}`
+	for _, path := range []string{"/api/lookup/countries", "/api/lookup/states?country_code=NL"} {
+		for _, status := range []int{http.StatusBadRequest, http.StatusForbidden} {
+			t.Run(path+" "+strconv.Itoa(status), func(t *testing.T) {
+				upstream := mockUpstream(t, map[string]http.HandlerFunc{
+					"/lookup/v1/": func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(status)
+						w.Write([]byte(errBody))
+					},
+				})
+
+				app := appServer(t, upstream.URL)
+				resp := getLookup(t, app.URL, path, "")
+
+				if resp.StatusCode != status {
+					t.Fatalf("status: want %d, got %d", status, resp.StatusCode)
+				}
+				if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+					t.Errorf("Content-Type: want application/json, got %q", ct)
+				}
+				if got := resp.Header.Get("Vary"); got != "X-Api-Env" {
+					t.Errorf("Vary: want %q, got %q", "X-Api-Env", got)
+				}
+				got, _ := io.ReadAll(resp.Body)
+				if string(got) != errBody {
+					t.Errorf("body: want %s, got %s", errBody, got)
+				}
+			})
+		}
+	}
+}
