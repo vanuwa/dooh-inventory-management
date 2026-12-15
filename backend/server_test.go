@@ -1380,7 +1380,7 @@ var nginxReadTimeoutPattern = regexp.MustCompile(`proxy_read_timeout\s+(\d+)([sm
 // travels in the request line, so the bundled nginx must be configured with a
 // large_client_header_buffers size that fits the worst case (its 8k default would answer
 // 414 before the request ever reached Go). The other hops already fit it — see the
-// request-line budget in CLAUDE.md.
+// request-line budget in AGENTS.md.
 //
 // frontend/nginx.conf is installed as /etc/nginx/conf.d/default.conf, which the stock
 // image includes inside the http block, so the directive can only live in server context.

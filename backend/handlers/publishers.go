@@ -1250,7 +1250,7 @@ var doohIDsPattern = regexp.MustCompile(`^[0-9]+(,[0-9]+)*$`)
 // doohIDsLimit mirrors the upstream selector limit (PlacementDoohsDto.MAX_ITEMS in
 // 360yield-api-inventory) so an oversized selector is rejected here with a readable
 // message instead of upstream or the gateway. The ids travel in the request line, so
-// every hop must accept it — see the per-hop budget in CLAUDE.md.
+// every hop must accept it — see the per-hop budget in AGENTS.md.
 const doohIDsLimit = 1000
 
 func (h *PublishersHandler) DeletePlacementDoohSettings(w http.ResponseWriter, r *http.Request) {

@@ -14,7 +14,7 @@ import {
 
 // Leaflet + markercluster ship their own stylesheets; the map cannot render
 // without them. This is a deliberate exception to the app's "no CSS files"
-// convention (see the styling note in CLAUDE.md) — these are vendor styles,
+// convention (see the styling note in AGENTS.md) — these are vendor styles,
 // not app styles. They live here rather than in ScreenMap so that picking the
 // Google provider doesn't pull in Leaflet's chunk at all.
 import 'leaflet/dist/leaflet.css'
