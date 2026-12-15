@@ -5,6 +5,8 @@ import Layout from '../components/Layout.jsx'
 import { tableStyles as ts } from '../styles/tables.js'
 import { tabStyles } from '../styles/tabs.js'
 import { useDebounce } from '../hooks/useDebounce.js'
+import { useCountries } from '../hooks/useGeoLookups.js'
+import { canonicalCountryCode, countrySelectOptions } from '../utils/geoLookups.js'
 import { fmtNamedId, fmtNameOrId, fmtStreet } from '../utils/format.js'
 import ScreenStatusBadge from '../components/ScreenStatusBadge.jsx'
 import { MAP_PROVIDER_IDS, DEFAULT_MAP_PROVIDER, GOOGLE_MAPS_AVAILABLE } from '../constants/mapConfig.js'
@@ -72,7 +74,6 @@ export default function DoohMetadata() {
   const [limit, setLimit] = useState(() => limitFromParams(searchParams))
   const [mapProvider, setMapProvider] = useState(() => mapProviderFromParams(searchParams))
 
-  const debouncedCountry = useDebounce(country, 300)
   const debouncedPublisherId = useDebounce(publisherId, 300)
 
   // Skip the "reset page" effect on the very first render so a shared URL
@@ -92,18 +93,18 @@ export default function DoohMetadata() {
       return () => { filtersReady.current = false }
     }
     setPage(1)
-  }, [debouncedCountry, debouncedPublisherId])
+  }, [country, debouncedPublisherId])
 
   // Sync state → URL (replace so filter-typing doesn't pollute history)
   useEffect(() => {
     const next = new URLSearchParams()
-    if (debouncedCountry) next.set('country', debouncedCountry)
+    if (country) next.set('country', country)
     if (debouncedPublisherId) next.set('publisherId', debouncedPublisherId)
     next.set('limit', String(limit))
     if (page > 1) next.set('page', String(page))
     if (mapProvider !== DEFAULT_MAP_PROVIDER) next.set('mapProvider', mapProvider)
     setSearchParams(next, { replace: true })
-  }, [page, limit, debouncedCountry, debouncedPublisherId, mapProvider])
+  }, [page, limit, country, debouncedPublisherId, mapProvider])
 
   // Fetch (table tab only — the Map tab fetches its own set in ScreenMap)
   useEffect(() => {
@@ -112,7 +113,7 @@ export default function DoohMetadata() {
     setError('')
 
     let path = `/dooh-metadata?page=${page}&limit=${limit}`
-    if (debouncedCountry) path += `&country=${encodeURIComponent(debouncedCountry)}`
+    if (country) path += `&country=${encodeURIComponent(country)}`
     if (debouncedPublisherId) path += `&publisherId=${encodeURIComponent(debouncedPublisherId)}`
 
     const controller = new AbortController()
@@ -133,7 +134,7 @@ export default function DoohMetadata() {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [page, debouncedCountry, debouncedPublisherId, limit, activeTab])
+  }, [page, country, debouncedPublisherId, limit, activeTab])
 
   function handleLimitChange(e) {
     const val = Number(e.target.value)
@@ -189,7 +190,7 @@ export default function DoohMetadata() {
   const mapView = (
     <Suspense fallback={<p style={s.info}>Loading map…</p>}>
       <ScreenMap
-        country={debouncedCountry}
+        country={country}
         publisherId={debouncedPublisherId}
         provider={mapProvider}
         onProviderChange={handleMapProviderChange}
@@ -309,12 +310,7 @@ export default function DoohMetadata() {
         </div>
 
         <div style={s.filters}>
-          <input
-            style={s.input}
-            placeholder="Country code (e.g. NL)"
-            value={country}
-            onChange={e => setCountry(e.target.value)}
-          />
+          <CountryFilter value={country} onChange={setCountry} style={s.input} />
           <input
             style={s.input}
             placeholder="Publisher ID"
@@ -341,6 +337,28 @@ export default function DoohMetadata() {
         </div>
       )}
     </Layout>
+  )
+}
+
+// Country filter, backed by the countries lookup. A select emits discrete values, so the page
+// uses `country` undebounced. Its controlled value is the catalogue's own code, so an old shared
+// `?country=nl` link selects `NL`; the URL and the request keep the value as it came, as before.
+// If the lookup fails (a gateway 403, say) it falls back to the free-text input it replaced; a
+// two-letter code costs at most one superseded request, which the fetch effects abort.
+function CountryFilter({ value, onChange, style }) {
+  const { countries, error } = useCountries()
+  if (error) {
+    return (
+      <input style={style} placeholder="Country code (e.g. NL)" value={value} onChange={e => onChange(e.target.value)} />
+    )
+  }
+  return (
+    <select style={style} value={canonicalCountryCode(countries, value)} onChange={e => onChange(e.target.value)}>
+      <option value="">All countries</option>
+      {countrySelectOptions(countries, value).map(opt => (
+        <option key={opt.value} value={opt.value}>{opt.label}</option>
+      ))}
+    </select>
   )
 }
 

@@ -143,6 +143,21 @@ describe('countrySelectOptions', () => {
     expect(countrySelectOptions([], null)).toEqual([])
     expect(countrySelectOptions([], 'NL')).toEqual([{ value: 'NL', label: 'NL (not in catalogue)' }])
   })
+
+  // A shared `/dooh-metadata?country=nl` link: the select is controlled by the canonical code,
+  // which must name one of the options (or be '' for the leading "All countries"), whether the
+  // list has loaded, is still loading, or does not list the value.
+  it('always offers the canonical value of a shared link as an option', () => {
+    for (const countries of [COUNTRIES, null]) {
+      for (const link of ['nl', ' Nl ', 'xx', '']) {
+        const value = canonicalCountryCode(countries, link)
+        const values = countrySelectOptions(countries, link).map(opt => opt.value)
+        expect(value === '' || values.includes(value)).toBe(true)
+      }
+    }
+    expect(canonicalCountryCode(COUNTRIES, 'nl')).toBe('NL')
+    expect(countrySelectOptions(COUNTRIES, 'nl').filter(opt => opt.value === 'NL')).toHaveLength(1)
+  })
 })
 
 describe('stateSelectOptions', () => {
