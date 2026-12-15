@@ -157,6 +157,8 @@ export default function PlacementDetail() {
   const [search, setSearch] = useState('')
   const committedSearch = useDebounce(search, 300)
   const [statusFilter, setStatusFilter] = useState(DEFAULT_SCREEN_STATUS_FILTER)
+  const [stateCodeFilter, setStateCodeFilter] = useState('')
+  const committedStateCode = useDebounce(stateCodeFilter, 300)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const limit = 20
@@ -226,7 +228,7 @@ export default function PlacementDetail() {
     return () => controller.abort()
   }, [publisherId, placementId])
 
-  useEffect(() => { setPage(1) }, [committedSearch, statusFilter])
+  useEffect(() => { setPage(1) }, [committedSearch, statusFilter, committedStateCode])
 
   const initialScreenId = searchParams.get('screen')
 
@@ -280,7 +282,7 @@ export default function PlacementDetail() {
 
   function screensPath(forPage, forLimit) {
     return `/publishers/${publisherId}/placements/${placementId}/dooh-settings` +
-      screensQuery({ page: forPage, limit: forLimit, search: committedSearch, status: statusFilter })
+      screensQuery({ page: forPage, limit: forLimit, search: committedSearch, status: statusFilter, stateCode: committedStateCode })
   }
 
   function screenPath(id) {
@@ -309,7 +311,7 @@ export default function PlacementDetail() {
         setLoading(false)
       })
     return () => controller.abort()
-  }, [publisherId, placementId, page, committedSearch, statusFilter, activeTab, screensTick])
+  }, [publisherId, placementId, page, committedSearch, statusFilter, committedStateCode, activeTab, screensTick])
 
   const totalPages = Math.ceil(total / limit)
 
@@ -389,7 +391,7 @@ export default function PlacementDetail() {
         total = data.total ?? all.length
         p++
       }
-      const cols = ['id', 'publisher_id', 'placement_id', 'player_id', 'status', 'device_id', 'screen_img_url', 'orientation', 'resolution_width', 'resolution_height', 'venue_type_id', 'venue_type_tax', 'lat', 'lon', 'country_code', 'region', 'city', 'zip', 'street', 'street_number', 'width', 'height', 'min_duration', 'max_duration', 'avg_weekly_audience', 'cpm', 'currency_code', 'allowed_content']
+      const cols = ['id', 'publisher_id', 'placement_id', 'placement_name', 'player_id', 'player_name', 'status', 'device_id', 'screen_img_url', 'orientation', 'resolution_width', 'resolution_height', 'venue_type_id', 'venue_type_tax', 'lat', 'lon', 'country_code', 'state_code', 'region', 'city', 'zip', 'street', 'street_number', 'width', 'height', 'min_duration', 'max_duration', 'avg_weekly_audience', 'cpm', 'currency_code', 'allowed_content', 'multiplier_source_type_id', 'multiplier_source_type_name', 'multiplier_vendor']
       const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
       const csv = [cols.join(','), ...all.map(row => cols.map(c => esc(row[c])).join(','))].join('\n')
       const now = new Date()
@@ -648,7 +650,7 @@ export default function PlacementDetail() {
               <input
                 style={s.searchInput}
                 type="text"
-                placeholder="Search screens…"
+                placeholder="Search player ID, name, city…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
               />
@@ -657,6 +659,14 @@ export default function PlacementDetail() {
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>
+              <input
+                style={s.stateCodeInput}
+                type="text"
+                placeholder="State code (e.g. NL-NH)"
+                aria-label="Filter by state code"
+                value={stateCodeFilter}
+                onChange={e => setStateCodeFilter(e.target.value)}
+              />
               <button
                 style={s.selectBtn}
                 onClick={() => {
@@ -721,6 +731,7 @@ export default function PlacementDetail() {
                         )}
                         <th style={s.th}>ID</th>
                         <th style={s.th}>Player ID</th>
+                        <th style={s.th}>Player Name</th>
                         <th style={s.th}>Status</th>
                         <th style={s.th}>Device ID</th>
                         <th style={s.th}>Orientation</th>
@@ -728,6 +739,7 @@ export default function PlacementDetail() {
                         <th style={s.th}>Physical Size</th>
                         <th style={s.th}>Venue Type</th>
                         <th style={s.th}>Country</th>
+                        <th style={s.th}>State Code</th>
                         <th style={s.th}>City</th>
                         <th style={s.th}>Region</th>
                         <th style={s.th}>Zip</th>
@@ -778,6 +790,7 @@ export default function PlacementDetail() {
                             )}
                             <td style={s.td}><span style={s.idTag}>{sc.id}</span></td>
                             <td style={s.td}>{fmt(sc.player_id)}</td>
+                            <td style={s.td}>{fmt(sc.player_name)}</td>
                             <td style={s.td}><ScreenStatusBadge status={sc.status} /></td>
                             <td style={s.td}>{fmt(sc.device_id)}</td>
                             <td style={s.td}>{fmt(sc.orientation)}</td>
@@ -785,6 +798,7 @@ export default function PlacementDetail() {
                             <td style={s.td}>{physicalSize}</td>
                             <td style={s.td}>{venueType}</td>
                             <td style={s.td}>{fmt(sc.country_code)}</td>
+                            <td style={s.td}>{fmt(sc.state_code)}</td>
                             <td style={s.td}>{fmt(sc.city)}</td>
                             <td style={s.td}>{fmt(sc.region)}</td>
                             <td style={s.td}>{fmt(sc.zip)}</td>
@@ -1033,6 +1047,15 @@ const s = {
   searchInput: {
     flex: 1,
     maxWidth: 320,
+    padding: '0.4375rem 0.75rem',
+    border: '1px solid #d1d5db',
+    borderRadius: 4,
+    fontSize: '0.875rem',
+    color: '#111827',
+    outline: 'none',
+  },
+  stateCodeInput: {
+    width: 170,
     padding: '0.4375rem 0.75rem',
     border: '1px solid #d1d5db',
     borderRadius: 4,

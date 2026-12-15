@@ -47,10 +47,15 @@ export const DEFAULT_SCREEN_STATUS_FILTER = 'active'
 // truthy, which is what makes "All" mean "no parameter" — an empty `&status=` would be
 // rejected upstream with a 400, and the screens fetch has no `res.ok` check, so the only
 // symptom would be a bare "Failed to load screens."
-export function screensQuery({ page, limit, search, status }) {
+//
+// `stateCode` (SSP-1202) is sent trimmed and only when non-blank: upstream's `state_code`
+// filter is an exact, case-insensitive match, so a padded or whitespace-only value would
+// silently return an empty list rather than an error.
+export function screensQuery({ page, limit, search, status, stateCode }) {
   let query = `?page=${page}&limit=${limit}`
   if (search) query += `&search=${encodeURIComponent(search)}`
   if (status) query += `&status=${encodeURIComponent(status)}`
+  if (!isBlank(stateCode)) query += `&state_code=${encodeURIComponent(stateCode.trim())}`
   return query
 }
 

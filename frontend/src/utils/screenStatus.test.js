@@ -105,6 +105,31 @@ describe('screensQuery', () => {
   it('omits an empty search', () => {
     expect(screensQuery({ ...base, search: '', status: 'active' })).toBe('?page=2&limit=20&status=active')
   })
+
+  it('omits state_code when stateCode is absent or empty', () => {
+    expect(screensQuery({ ...base, search: '', status: 'active' })).not.toContain('state_code')
+    expect(screensQuery({ ...base, search: '', status: 'active', stateCode: '' })).toBe('?page=2&limit=20&status=active')
+    expect(screensQuery({ ...base, search: '', status: 'active', stateCode: null })).toBe('?page=2&limit=20&status=active')
+  })
+
+  it('ignores a whitespace-only stateCode', () => {
+    expect(screensQuery({ ...base, search: '', status: '', stateCode: '   ' })).toBe('?page=2&limit=20')
+  })
+
+  it('appends a trimmed state_code', () => {
+    expect(screensQuery({ ...base, search: '', status: '', stateCode: '  NL-NH ' }))
+      .toBe('?page=2&limit=20&state_code=NL-NH')
+  })
+
+  it('encodes the state code', () => {
+    expect(screensQuery({ ...base, search: '', status: '', stateCode: 'NL NH&x' }))
+      .toBe('?page=2&limit=20&state_code=NL%20NH%26x')
+  })
+
+  it('combines state_code with search and status', () => {
+    expect(screensQuery({ ...base, search: 'Amsterdam', status: 'deleted', stateCode: 'nl-nh' }))
+      .toBe('?page=2&limit=20&search=Amsterdam&status=deleted&state_code=nl-nh')
+  })
 })
 
 describe('screenStatusBadge', () => {
