@@ -833,6 +833,262 @@ func TestPlacementDoohSettings_StatusPassthrough(t *testing.T) {
 	}
 }
 
+// documentedDoohSettingsItems is the full "201 Created" response example from upstream's
+// 360yield-api-inventory/docs/dooh-settings-api-docs.md (the POST section, ~:478-531), copied
+// verbatim. PlacementDoohItem is a typed struct, so it cannot notice a field upstream adds on
+// its own: a key it lacks is silently dropped from every screen GET, and the full-replace Save
+// and soft-delete PUTs built from those rows then wipe it. Refreshing this fixture from the
+// upstream doc whenever upstream documents a new field is how that is caught — the round-trip
+// test below fails until the struct carries the new key.
+const documentedDoohSettingsItems = `[
+    {
+      "id": 101,
+      "publisher_id": 55,
+      "placement_id": 12345,
+      "placement_name": "Amsterdam Station Screens",
+      "player_id": "screen-001",
+      "player_name": "STATION_NL_North Holland_Amsterdam__Damrak 1_LS_FA_NL10001",
+      "resolution_width": 1920,
+      "resolution_height": 1080,
+      "venue_type_id": 101,
+      "venue_type_tax": "OpenOOH Venue Taxonomy 1.1",
+      "lat": 52.3676,
+      "lon": 4.9041,
+      "country_code": "NL",
+      "state_code": "NL-NH",
+      "region": "North Holland",
+      "city": "Amsterdam",
+      "zip": "1012",
+      "street": "Damrak",
+      "street_number": "1",
+      "orientation": "landscape",
+      "allowed_content": "BANNER,VIDEO",
+      "min_duration": 5,
+      "max_duration": 30,
+      "cpm": 4.50,
+      "currency_code": "EUR",
+      "multiplier_source_type_id": 1,
+      "multiplier_source_type_name": "Measurement Vendor Provided",
+      "multiplier_vendor": "vistarmedia.com",
+      "status": "active"
+    },
+    {
+      "id": 102,
+      "publisher_id": 55,
+      "placement_id": 12345,
+      "placement_name": "Amsterdam Station Screens",
+      "player_id": "screen-002",
+      "resolution_width": 1080,
+      "resolution_height": 1920,
+      "venue_type_id": 201,
+      "venue_type_tax": "OpenOOH Venue Taxonomy 1.1",
+      "lat": 51.9225,
+      "lon": 4.4792,
+      "country_code": "NL",
+      "state_code": "NL-ZH",
+      "region": "South Holland",
+      "city": "Rotterdam",
+      "orientation": "portrait",
+      "allowed_content": "VIDEO",
+      "cpm": 1.0,
+      "currency_code": "USD",
+      "status": "active"
+    }
+  ]`
+
+// assertDocumentedKeysSurvive checks that every key of the upstream row reaches the browser
+// with the same value.
+func assertDocumentedKeysSurvive(t *testing.T, want, got map[string]any) {
+	t.Helper()
+	for key, wantValue := range want {
+		gotValue, present := got[key]
+		if !present {
+			t.Errorf("row %v: key %q dropped by the proxy", want["id"], key)
+			continue
+		}
+		if !reflect.DeepEqual(gotValue, wantValue) {
+			t.Errorf("row %v: %s: want %v, got %v", want["id"], key, wantValue, gotValue)
+		}
+	}
+}
+
+// TestPlacementDoohSettings_DocumentedResponseRoundTrips feeds the full documented upstream
+// response through the list and the single GET and asserts that no key is lost or altered.
+// See documentedDoohSettingsItems for why the fixture must track the upstream doc.
+func TestPlacementDoohSettings_DocumentedResponseRoundTrips(t *testing.T) {
+	var documented []map[string]any
+	if err := json.Unmarshal([]byte(documentedDoohSettingsItems), &documented); err != nil {
+		t.Fatal(err)
+	}
+	firstItem, err := json.Marshal(documented[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/publisher/v1/placements/12345/dooh-settings": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"dooh_settings":` + documentedDoohSettingsItems + `,"totalNumberOfElemements":2}`))
+		},
+		"/publisher/v1/placements/12345/dooh-settings/101": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write(firstItem)
+		},
+	})
+
+	app := appServer(t, upstream.URL)
+
+	t.Run("list", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, app.URL+"/api/publishers/55/placements/12345/dooh-settings", nil)
+		req.Header.Set("X-Access-Token", "mock-access-token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status: want 200, got %d", resp.StatusCode)
+		}
+		var body struct {
+			DoohSettings []map[string]any `json:"dooh_settings"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.DoohSettings) != len(documented) {
+			t.Fatalf("dooh_settings: want %d, got %d", len(documented), len(body.DoohSettings))
+		}
+		for i := range documented {
+			assertDocumentedKeysSurvive(t, documented[i], body.DoohSettings[i])
+		}
+	})
+
+	t.Run("item", func(t *testing.T) {
+		got := getDoohSettingRow(t, app.URL, "/api/publishers/55/placements/12345/dooh-settings/101")
+		assertDocumentedKeysSurvive(t, documented[0], got)
+	})
+}
+
+// TestPlacementDoohSettings_AbsentNewFieldsAreBlank pins the wire shape for the SSP-1161 /
+// 1162 / 1202 / 1213 fields on a legacy row that lacks them (absent or explicit null): the
+// strings arrive as "" and multiplier_source_type_id as null — never dropped, and never 0.
+// softDeleteBody and isBlank are written against exactly that shape, and a legacy row with
+// no state_code is what the soft-delete pre-check has to recognise as blocked.
+func TestPlacementDoohSettings_AbsentNewFieldsAreBlank(t *testing.T) {
+	const absentRow = `{"id":4711,"player_id":"p-1","status":"active"}`
+	const nullRow = `{"id":4711,"player_id":"p-1","status":"active","placement_name":null,"player_name":null,"state_code":null,"multiplier_source_type_id":null,"multiplier_source_type_name":null,"multiplier_vendor":null}`
+
+	for name, row := range map[string]string{"absent": absentRow, "null": nullRow} {
+		t.Run(name, func(t *testing.T) {
+			upstream := mockUpstream(t, map[string]http.HandlerFunc{
+				"/publisher/v1/placements/101/dooh-settings": func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(`{"dooh_settings":[` + row + `],"totalNumberOfElemements":1}`))
+				},
+				"/publisher/v1/placements/101/dooh-settings/4711": func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(row))
+				},
+				"/publisher/v1/placements/101/dooh-settings/4712": func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(`{"dooh_setting":` + row + `}`))
+				},
+			})
+
+			app := appServer(t, upstream.URL)
+
+			for _, path := range []string{
+				"/api/publishers/42/placements/101/dooh-settings",
+				"/api/publishers/42/placements/101/dooh-settings/4711",
+				"/api/publishers/42/placements/101/dooh-settings/4712",
+			} {
+				t.Run(path, func(t *testing.T) {
+					got := getDoohSettingRow(t, app.URL, path)
+					for _, key := range []string{"placement_name", "player_name", "state_code", "multiplier_source_type_name", "multiplier_vendor"} {
+						value, present := got[key]
+						if !present {
+							t.Errorf("%s: key missing from the proxied row", key)
+							continue
+						}
+						if value != "" {
+							t.Errorf("%s: want \"\", got %v", key, value)
+						}
+					}
+					value, present := got["multiplier_source_type_id"]
+					if !present {
+						t.Errorf("multiplier_source_type_id: key missing from the proxied row")
+					} else if value != nil {
+						t.Errorf("multiplier_source_type_id: want null, got %v", value)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestPlacementDoohSettings_StateCodePassthrough covers the Screens toolbar's state filter: a
+// set value is forwarded verbatim as state_code (upstream matches it exactly and
+// case-insensitively), and an empty or absent one sends no parameter at all, so the list is
+// not narrowed to rows with a blank state. It also checks that the filter travels alongside
+// search and status rather than replacing them.
+func TestPlacementDoohSettings_StateCodePassthrough(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  string // "" means: the state_code parameter must be absent upstream
+	}{
+		{"set", "?state_code=NL-NH", "NL-NH"},
+		{"lower case kept verbatim", "?state_code=nl-nh", "nl-nh"},
+		{"with search and status", "?search=Damrak&status=active&state_code=NL-ZH", "NL-ZH"},
+		{"empty", "?state_code=", ""},
+		{"absent", "", ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := mockUpstream(t, map[string]http.HandlerFunc{
+				"/publisher/v1/placements/101/dooh-settings": func(w http.ResponseWriter, r *http.Request) {
+					q := r.URL.Query()
+					values, ok := q["state_code"]
+					switch {
+					case tc.want == "" && ok:
+						t.Errorf("state_code: want no parameter, got %q", values)
+					case tc.want != "" && !ok:
+						t.Errorf("state_code: want %q, got no parameter", tc.want)
+					case tc.want != "" && values[0] != tc.want:
+						t.Errorf("state_code: want %q, got %q", tc.want, values[0])
+					}
+					if tc.name == "with search and status" {
+						if got := q.Get("search"); got != "Damrak" {
+							t.Errorf("search: want %q, got %q", "Damrak", got)
+						}
+						if got := q.Get("status"); got != "active" {
+							t.Errorf("status: want %q, got %q", "active", got)
+						}
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(mockDoohSettingsBody))
+				},
+			})
+
+			app := appServer(t, upstream.URL)
+
+			req, _ := http.NewRequest(http.MethodGet, app.URL+"/api/publishers/42/placements/101/dooh-settings"+tc.query, nil)
+			req.Header.Set("X-Access-Token", "mock-access-token")
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status: want 200, got %d", resp.StatusCode)
+			}
+		})
+	}
+}
+
 func TestPublishers_ContentRangeFallback(t *testing.T) {
 	upstream := mockUpstream(t, map[string]http.HandlerFunc{
 		"/admin/v1/publishers": func(w http.ResponseWriter, _ *http.Request) {

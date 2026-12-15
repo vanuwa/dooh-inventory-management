@@ -103,36 +103,55 @@ type publisherPlacementsResponse struct {
 // every screen GET, and the soft delete and Save are full-replace PUTs built from those rows, so
 // a missing street field would silently wipe that column on every touched screen.
 //
+// SSP-1162 / 1202 / 1213 / 1161 added six more fields, carried here for two different reasons:
+//   - player_name (SSP-1213) and state_code (SSP-1202) are nullable strings like the group
+//     above, so a NULL or absent key arrives as "". player_name is full-replace — a PUT
+//     without it clears it — and state_code is required on every POST and PUT, so dropping
+//     either here breaks Save and the soft delete: the first would silently wipe the name on
+//     every touched screen, the second fails the whole batch on state.code.required.
+//   - placement_name and multiplier_source_type_name are read-only, and
+//     multiplier_source_type_id / multiplier_vendor are kept by upstream when omitted. All
+//     four are carried for display only; the frontend leaves them out of every write body
+//     (NON_WRITTEN_KEYS in utils/screenStatus.js), because echoing a stored "type 1, no
+//     vendor" row back would fail on placement.dooh.multiplier.vendor.required.
+//     multiplier_source_type_id is a pointer for the same reason as the numeric group above.
+//
 // Changing either group to pointers would break both compensations at once.
 type PlacementDoohItem struct {
-	ID                int64    `json:"id"`
-	PublisherID       int64    `json:"publisher_id"`
-	PlacementID       int64    `json:"placement_id"`
-	PlayerID          string   `json:"player_id"`
-	Status            string   `json:"status"`
-	DeviceID          string   `json:"device_id"`
-	ScreenImgURL      string   `json:"screen_img_url"`
-	Orientation       string   `json:"orientation"`
-	ResolutionWidth   *int32   `json:"resolution_width"`
-	ResolutionHeight  *int32   `json:"resolution_height"`
-	VenueTypeID       *int32   `json:"venue_type_id"`
-	VenueTypeTax      string   `json:"venue_type_tax"`
-	Lat               *float64 `json:"lat"`
-	Lon               *float64 `json:"lon"`
-	CountryCode       string   `json:"country_code"`
-	Region            string   `json:"region"`
-	City              string   `json:"city"`
-	Zip               string   `json:"zip"`
-	Street            string   `json:"street"`
-	StreetNumber      string   `json:"street_number"`
-	Width             *int32   `json:"width"`
-	Height            *int32   `json:"height"`
-	MinDuration       *int32   `json:"min_duration"`
-	MaxDuration       *int32   `json:"max_duration"`
-	AvgWeeklyAudience *float64 `json:"avg_weekly_audience"`
-	CPM               *float64 `json:"cpm"`
-	CurrencyCode      string   `json:"currency_code"`
-	AllowedContent    string   `json:"allowed_content"`
+	ID                       int64    `json:"id"`
+	PublisherID              int64    `json:"publisher_id"`
+	PlacementID              int64    `json:"placement_id"`
+	PlacementName            string   `json:"placement_name"`
+	PlayerID                 string   `json:"player_id"`
+	PlayerName               string   `json:"player_name"`
+	Status                   string   `json:"status"`
+	DeviceID                 string   `json:"device_id"`
+	ScreenImgURL             string   `json:"screen_img_url"`
+	Orientation              string   `json:"orientation"`
+	ResolutionWidth          *int32   `json:"resolution_width"`
+	ResolutionHeight         *int32   `json:"resolution_height"`
+	VenueTypeID              *int32   `json:"venue_type_id"`
+	VenueTypeTax             string   `json:"venue_type_tax"`
+	Lat                      *float64 `json:"lat"`
+	Lon                      *float64 `json:"lon"`
+	CountryCode              string   `json:"country_code"`
+	StateCode                string   `json:"state_code"`
+	Region                   string   `json:"region"`
+	City                     string   `json:"city"`
+	Zip                      string   `json:"zip"`
+	Street                   string   `json:"street"`
+	StreetNumber             string   `json:"street_number"`
+	Width                    *int32   `json:"width"`
+	Height                   *int32   `json:"height"`
+	MinDuration              *int32   `json:"min_duration"`
+	MaxDuration              *int32   `json:"max_duration"`
+	AvgWeeklyAudience        *float64 `json:"avg_weekly_audience"`
+	CPM                      *float64 `json:"cpm"`
+	CurrencyCode             string   `json:"currency_code"`
+	AllowedContent           string   `json:"allowed_content"`
+	MultiplierSourceTypeID   *int32   `json:"multiplier_source_type_id"`
+	MultiplierSourceTypeName string   `json:"multiplier_source_type_name"`
+	MultiplierVendor         string   `json:"multiplier_vendor"`
 }
 
 type placementDoohsWrapper struct {
@@ -426,6 +445,9 @@ func (h *PublishersHandler) GetPlacementDoohSettings(w http.ResponseWriter, r *h
 	}
 	if status := r.URL.Query().Get("status"); status != "" {
 		params.Set("status", status)
+	}
+	if stateCode := r.URL.Query().Get("state_code"); stateCode != "" {
+		params.Set("state_code", stateCode)
 	}
 
 	body, status, upHeaders, err := doRequest(upstreamBaseURL(h.cfg, r), http.MethodGet, upstreamPath+"?"+params.Encode(), accessToken, nil, "")
