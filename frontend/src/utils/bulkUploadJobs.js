@@ -1,11 +1,12 @@
 // Every bulk-upload job-type decision the Bulk Upload Jobs tab makes, as pure values and
 // functions: vitest runs in the node environment in this repo, so a rule inside the component
 // cannot be tested at all.
-import { isBlank } from './format.js'
 
 // The two publisher-owned DOOH job types upstream accepts on POST. Upstream's enum has two more
 // (DSP_BUYER, DPO_LINE_ITEM_CREATION), which are not publisher-owned in practice and are offered
-// neither for upload nor as a filter; they can still appear under "All job types".
+// neither for upload nor as a filter; they can still appear under "All job types". The Go proxy
+// keeps the same list as listableJobTypes (backend/handlers/bulk_upload_jobs.go) and answers 400
+// for any other jobType filter, so a type added here must be added there too.
 export const JOB_TYPES = ['PLACEMENT_DOOH', 'DOOH_MULTIPLIER']
 
 export const DEFAULT_JOB_TYPE = 'PLACEMENT_DOOH'
@@ -27,11 +28,12 @@ export const UPLOAD_FILE_TYPES = {
   DOOH_MULTIPLIER: { accept: `${XLSX_ACCEPT},.csv,text/csv`, label: 'File (.xlsx, .csv)' },
 }
 
-// The list query for GET /api/publishers/{id}/bulk-upload-jobs. A blank jobType is omitted;
-// the proxy answers 400 for anything outside JOB_TYPES.
+// The list query for GET /api/publishers/{id}/bulk-upload-jobs. jobType comes from
+// JOB_TYPE_FILTER_OPTIONS, so "All" ('') is the only value that sends no parameter; the proxy
+// answers 400 for anything outside JOB_TYPES.
 export function jobsQuery({ page, limit, jobType }) {
   let query = `?page=${page}&limit=${limit}`
-  if (!isBlank(jobType)) query += `&jobType=${encodeURIComponent(jobType.trim())}`
+  if (jobType) query += `&jobType=${encodeURIComponent(jobType)}`
   return query
 }
 

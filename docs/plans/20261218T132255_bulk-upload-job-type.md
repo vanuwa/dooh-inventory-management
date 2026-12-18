@@ -27,7 +27,8 @@
   - `GET /publisher/v1/publishers/{publisherId}/bulk-upload-jobs` reads `job-type` and `job-status` from
     the raw param map. It applies `job-type` as a single `eq` on
     `BulkUploadJobType.valueOf(jobType.toUpperCase())`, so it takes **one** type per request. An unknown
-    value throws `IllegalArgumentException`, which is not a clean 400.
+    value throws `IllegalArgumentException`, which the shared `ExceptionHandlerController` answers
+    with a 400.
   - The list is always scoped by `ownerObjectId = publisherId`.
   - `BulkUploadJobType` is `DSP_BUYER, DPO_LINE_ITEM_CREATION, PLACEMENT_DOOH, DOOH_MULTIPLIER`.
   - `POST` takes the same multipart shape for both DOOH types: a `body` part with
@@ -78,8 +79,9 @@
 - **Proxy:** `ListJobs` reads our optional `jobType` query parameter.
   - Blank or absent: no type parameter goes upstream, so the list holds every type, as today.
   - `PLACEMENT_DOOH` or `DOOH_MULTIPLIER`: forwarded as `job-type=<value>`.
-  - Anything else: `400 invalid jobType` without calling upstream, because upstream's `valueOf` would
-    fail on it with a non-400 error.
+  - Anything else: `400 invalid jobType` without calling upstream. This narrows upstream, which would
+    accept every `BulkUploadJobType` in any case and answer its own 400 for the rest, to the two types
+    the UI offers, and fails without a round trip.
   - The dead `job_type` parameter is removed.
   - `CreateJob` is unchanged: upstream validates `job_type` in the multipart body itself.
 - **Frontend helper module** `src/utils/bulkUploadJobs.js` owns every job-type decision, so all of them
@@ -110,7 +112,8 @@
 
 ## Technical Details
 - **Proxy query contract:** `GET /api/publishers/{publisherId}/bulk-upload-jobs?page&limit&jobType`
-  - `jobType` is trimmed; empty means absent.
+  - Empty means absent. (Review revisit: the value is not trimmed, since it only ever comes from a
+    fixed select; a padded value is a 400.)
   - The allowlist is case-sensitive, uppercase only, matching what the UI sends. Upstream would accept
     lowercase, but nothing of ours sends it.
   - Upstream receives `sort=-id&offset=..&limit=..[&job-type=..]`.
@@ -128,8 +131,9 @@
     - Upstream works out the MIME type with Tika from the file name, so a browser that labels a `.csv`
       as `application/vnd.ms-excel` (Windows) still gets the CSV path.
   - `jobsQuery({ page, limit, jobType })`: `?page=..&limit=..`, plus `&jobType=<value>` only when
-    `jobType` is non-blank. The value is sent **trimmed** and `encodeURIComponent`d, as `screensQuery`
-    does with `stateCode`.
+    `jobType` is non-empty, `encodeURIComponent`d, behind a plain `if (jobType)` guard as `screensQuery`
+    does with its select-driven `status`. (Review revisit: no trimming or blank check, since the value
+    only ever comes from `JOB_TYPE_FILTER_OPTIONS`.)
   - `createJobBody(jobType, publisherId)`:
     `JSON.stringify({ job_type: jobType, owner_object_id: parseInt(publisherId, 10) })`
 - **Component state added to `BulkUploadJobsTab`:**

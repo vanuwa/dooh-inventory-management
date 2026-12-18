@@ -7,14 +7,15 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"dooh-backend/config"
 )
 
 const maxUploadBytes = 50 << 20 // 50 MB
 
-// listableJobTypes is the allowlist for ListJobs' optional jobType filter (case-sensitive).
+// listableJobTypes is the allowlist for ListJobs' optional jobType filter (case-sensitive). It
+// mirrors JOB_TYPES in frontend/src/utils/bulkUploadJobs.js: a type added there and not here is
+// answered 400, which the grid shows as "Failed to load bulk upload jobs."
 var listableJobTypes = map[string]bool{
 	"PLACEMENT_DOOH":  true,
 	"DOOH_MULTIPLIER": true,
@@ -72,9 +73,10 @@ func (h *BulkUploadJobsHandler) ListJobs(w http.ResponseWriter, r *http.Request)
 
 	page, limit, offset := parsePage(r.URL.Query())
 
-	// Upstream applies job-type through BulkUploadJobType.valueOf, so a value outside the enum
-	// fails there with a non-400 error; only the two DOOH types the UI offers are forwarded.
-	jobType := strings.TrimSpace(r.URL.Query().Get("jobType"))
+	// Only the two publisher-owned DOOH types the UI offers are forwarded. Upstream would take
+	// any BulkUploadJobType in any case (it upper-cases before valueOf) and answer 400 for the
+	// rest; refusing here narrows it to what the grid can ask for and fails without a round trip.
+	jobType := r.URL.Query().Get("jobType")
 	if jobType != "" && !listableJobTypes[jobType] {
 		http.Error(w, "invalid jobType", http.StatusBadRequest)
 		return

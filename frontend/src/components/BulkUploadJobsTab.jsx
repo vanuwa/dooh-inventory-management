@@ -220,6 +220,7 @@ export default function BulkUploadJobsTab({ publisherId }) {
               type="file"
               accept={UPLOAD_FILE_TYPES[jobType].accept}
               onChange={e => setUploadFile(e.target.files[0] ?? null)}
+              disabled={uploading}
               style={{ fontSize: '0.875rem' }}
             />
           </div>

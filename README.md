@@ -24,7 +24,7 @@ Publishers  →  Publisher detail + Placements  →  Placement detail + Screens 
 - Paginated, searchable publishers list with active/inactive filter
 - Publisher detail page with four tabs (URL-reflected):
   - **Placements** — server-side paginated/searchable grid sorted by ID descending; create a new DOOH placement via modal (orchestrates inventory + zone + placement creation in the backend)
-  - **Bulk Upload Jobs** — lists jobs, shows per-task breakdown and error messages in a detail modal, upload a new file
+  - **Bulk Upload Jobs** — lists jobs, shows per-task breakdown and error messages in a detail modal, upload a new file. The upload form's **Job Type** select picks `PLACEMENT_DOOH` (default, `.xlsx`) or `DOOH_MULTIPLIER` (`.xlsx` or `.csv`); the grid's **Job Type** filter offers **All job types** (default), `PLACEMENT_DOOH` or `DOOH_MULTIPLIER`, and goes back to **All** after a successful upload
   - **Users** — list publisher users; create or edit a user (Console/API access types, role presets) via modal
   - **Reporting** — generate and download a CSV performance report for the publisher
 - Placement detail page with two tabs (URL-reflected):
@@ -248,8 +248,8 @@ make rebuild-ui    # rebuild only the frontend container
 | `GET` | `/api/report/status/{reportGenerationId}` | Poll generation status until `FINISHED_OK` |
 | `GET` | `/api/lookup/countries` | Country catalogue for the screen form's Country picker and the DOOH Metadata country filter |
 | `GET` | `/api/lookup/states` | Active states of one country (`country_code`) for the screen form's State picker; each `iso_code` is the value sent as `state_code` |
-| `GET` | `/api/publishers/{publisherId}/bulk-upload-jobs` | List bulk upload jobs for a publisher |
-| `POST` | `/api/publishers/{publisherId}/bulk-upload-jobs` | Upload a new bulk job file (multipart, max 50 MB) |
+| `GET` | `/api/publishers/{publisherId}/bulk-upload-jobs` | List bulk upload jobs for a publisher (`page`, `limit`, `jobType` = `PLACEMENT_DOOH` \| `DOOH_MULTIPLIER`; absent = every type, any other value is a 400) |
+| `POST` | `/api/publishers/{publisherId}/bulk-upload-jobs` | Upload a new bulk job file (multipart, max 50 MB; the `body` part's `job_type` is `PLACEMENT_DOOH` or `DOOH_MULTIPLIER`) |
 
 | `GET` | `/api/publishers/{id}/users` | List users for a publisher |
 | `POST` | `/api/publishers/{id}/users` | Create a publisher user |

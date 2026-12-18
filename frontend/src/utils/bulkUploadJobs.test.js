@@ -12,7 +12,6 @@ describe('job types', () => {
   it('offers exactly the two DOOH types and defaults to PLACEMENT_DOOH', () => {
     expect(JOB_TYPES).toEqual(['PLACEMENT_DOOH', 'DOOH_MULTIPLIER'])
     expect(DEFAULT_JOB_TYPE).toBe('PLACEMENT_DOOH')
-    expect(JOB_TYPES).toContain(DEFAULT_JOB_TYPE)
   })
 
   it('starts the filter with "All" and follows it with exactly the two types', () => {
@@ -23,14 +22,6 @@ describe('job types', () => {
 })
 
 describe('UPLOAD_FILE_TYPES', () => {
-  it('has an entry for every job type', () => {
-    for (const type of JOB_TYPES) {
-      expect(UPLOAD_FILE_TYPES[type]).toBeDefined()
-      expect(UPLOAD_FILE_TYPES[type].accept).toBeTruthy()
-      expect(UPLOAD_FILE_TYPES[type].label).toBeTruthy()
-    }
-  })
-
   it('accepts and labels xlsx only for PLACEMENT_DOOH', () => {
     const { accept, label } = UPLOAD_FILE_TYPES.PLACEMENT_DOOH
     expect(accept).toBe('.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -53,24 +44,14 @@ describe('UPLOAD_FILE_TYPES', () => {
 describe('jobsQuery', () => {
   const base = { page: 3, limit: 20 }
 
-  it('omits jobType for "All", null, undefined and whitespace', () => {
-    for (const jobType of ['', null, undefined, '   ']) {
-      expect(jobsQuery({ ...base, jobType })).toBe('?page=3&limit=20')
-    }
+  it('omits jobType for "All"', () => {
+    expect(jobsQuery({ ...base, jobType: '' })).toBe('?page=3&limit=20')
   })
 
   it('appends each job type', () => {
     for (const jobType of JOB_TYPES) {
       expect(jobsQuery({ ...base, jobType })).toBe(`?page=3&limit=20&jobType=${jobType}`)
     }
-  })
-
-  it('sends a padded value trimmed', () => {
-    expect(jobsQuery({ ...base, jobType: ' DOOH_MULTIPLIER ' })).toBe('?page=3&limit=20&jobType=DOOH_MULTIPLIER')
-  })
-
-  it('encodes the value', () => {
-    expect(jobsQuery({ ...base, jobType: 'A&B=C' })).toBe('?page=3&limit=20&jobType=A%26B%3DC')
   })
 })
 

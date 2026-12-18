@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -4173,9 +4174,9 @@ func getBulkUploadJobs(t *testing.T, appURL, query string) *http.Response {
 }
 
 // TestBulkUploadJobs_JobTypeFilter covers the Upload Jobs grid's type filter: our camelCase
-// jobType reaches upstream as job-type (hyphen; upstream silently ignores any other name), a
-// padded value is trimmed, and a blank or absent one sends no type parameter at all, so the
-// list keeps every type. The old job_type parameter must never be sent.
+// jobType reaches upstream as job-type (hyphen; upstream silently ignores any other name), and
+// an empty or absent one sends no type parameter at all, so the list keeps every type. The old
+// job_type parameter must never be sent.
 func TestBulkUploadJobs_JobTypeFilter(t *testing.T) {
 	base := url.Values{"sort": {"-id"}, "offset": {"20"}, "limit": {"10"}}
 	with := func(jobType string) url.Values {
@@ -4193,10 +4194,8 @@ func TestBulkUploadJobs_JobTypeFilter(t *testing.T) {
 	}{
 		{"DOOH_MULTIPLIER", "?page=3&limit=10&jobType=DOOH_MULTIPLIER", with("DOOH_MULTIPLIER")},
 		{"PLACEMENT_DOOH", "?page=3&limit=10&jobType=PLACEMENT_DOOH", with("PLACEMENT_DOOH")},
-		{"padded value trimmed", "?page=3&limit=10&jobType=%20DOOH_MULTIPLIER%20", with("DOOH_MULTIPLIER")},
 		{"absent", "?page=3&limit=10", base},
 		{"empty", "?page=3&limit=10&jobType=", base},
-		{"whitespace only", "?page=3&limit=10&jobType=%20%20", base},
 	}
 
 	for _, tc := range tests {
@@ -4246,12 +4245,12 @@ func TestBulkUploadJobs_JobTypeFilter(t *testing.T) {
 	}
 }
 
-// TestBulkUploadJobs_InvalidJobTypeIs400 covers the allowlist: upstream resolves job-type with
-// BulkUploadJobType.valueOf, which fails on an unknown value with a non-400 error, so anything
-// but the two DOOH types the UI offers is refused before upstream is called. The allowlist is
-// case-sensitive and excludes the enum's non-DOOH types.
+// TestBulkUploadJobs_InvalidJobTypeIs400 covers the allowlist: anything but the two DOOH types
+// the UI offers is refused before upstream is called. It is narrower than upstream, which
+// upper-cases the value and accepts every BulkUploadJobType (so DSP_BUYER and dooh_multiplier
+// would pass there), and it is not trimmed.
 func TestBulkUploadJobs_InvalidJobTypeIs400(t *testing.T) {
-	for _, jobType := range []string{"DSP_BUYER", "foo", "dooh_multiplier"} {
+	for _, jobType := range []string{"DSP_BUYER", "foo", "dooh_multiplier", " DOOH_MULTIPLIER "} {
 		t.Run(jobType, func(t *testing.T) {
 			called := false
 			upstream := mockUpstream(t, map[string]http.HandlerFunc{
@@ -4275,5 +4274,71 @@ func TestBulkUploadJobs_InvalidJobTypeIs400(t *testing.T) {
 				t.Errorf("body: want it to mention invalid jobType, got %q", b)
 			}
 		})
+	}
+}
+
+// TestBulkUploadJobs_CreateJobForwardsMultipart covers the upload path a DOOH_MULTIPLIER .csv
+// takes: the POST passes readOnlyMiddleware (the /bulk-upload-jobs suffix in writeAllowed), the
+// multipart Content-Type with its boundary and the body bytes reach upstream unchanged with the
+// bearer token, and upstream's status, Content-Type and body come back as they were.
+func TestBulkUploadJobs_CreateJobForwardsMultipart(t *testing.T) {
+	var sent bytes.Buffer
+	mw := multipart.NewWriter(&sent)
+	if err := mw.WriteField("body", `{"job_type":"DOOH_MULTIPLIER","owner_object_id":42}`); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := mw.CreateFormFile("file", "m.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw.Write([]byte("player_id,multiplier\np1,1.5\n"))
+	mw.Close()
+	contentType := mw.FormDataContentType()
+	const created = `{"id":99,"job_type":"DOOH_MULTIPLIER","file_name":"m.csv"}`
+
+	called := false
+	upstream := mockUpstream(t, map[string]http.HandlerFunc{
+		"/publisher/v1/publishers/42/bulk-upload-jobs": func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			if r.Method != http.MethodPost {
+				t.Errorf("method: want POST, got %s", r.Method)
+			}
+			if got := r.Header.Get("Content-Type"); got != contentType {
+				t.Errorf("Content-Type: want %q, got %q", contentType, got)
+			}
+			if got := r.Header.Get("Authorization"); got != "Bearer mock-access-token" {
+				t.Errorf("Authorization: want %q, got %q", "Bearer mock-access-token", got)
+			}
+			got, _ := io.ReadAll(r.Body)
+			if !bytes.Equal(got, sent.Bytes()) {
+				t.Errorf("body: want the multipart bytes unchanged, got %q", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(created))
+		},
+	})
+
+	app := appServer(t, upstream.URL)
+	req, _ := http.NewRequest(http.MethodPost, app.URL+"/api/publishers/42/bulk-upload-jobs", bytes.NewReader(sent.Bytes()))
+	req.Header.Set("X-Access-Token", "mock-access-token")
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if !called {
+		t.Fatal("upstream: want the upload to be forwarded, it was not")
+	}
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status: want 201, got %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type: want application/json, got %q", ct)
+	}
+	if got, _ := io.ReadAll(resp.Body); string(got) != created {
+		t.Errorf("body: want %s, got %s", created, got)
 	}
 }
