@@ -186,12 +186,12 @@
 - Modify: `frontend/src/utils/screenStatus.test.js`
 - Modify: `backend/handlers/publishers.go` (comment only)
 
-- [ ] add module-private `MULTIPLIER_KEYS` and move the vendor-required reasoning onto it. The reasoning now argues why the **soft delete** must not echo the pair: a type-1-no-vendor row would fail the whole batch
-- [ ] shrink `NON_WRITTEN_KEYS` to `PATH_OWNED_KEYS` plus `placement_name` and `multiplier_source_type_name`, and rewrite its comment ("never written by any body")
-- [ ] make `softDeleteBody` drop `NON_WRITTEN_KEYS` and `MULTIPLIER_KEYS`; leave `saveRow` dropping `NON_WRITTEN_KEYS` only, and extend its comment: the pair now rides the blank rule, a cleared vendor goes as `""`, an unset type is never sent (no default), and a type-1-no-vendor row is stopped earlier by `screenFormErrors`
-- [ ] update the `PlacementDoohItem` comment in `backend/handlers/publishers.go`: the pair is now written by the edit Save and left out of the soft delete only
-- [ ] update tests: the `NON_WRITTEN_KEYS` describe (the four never-written keys are absent from both bodies; length 4); the soft-delete multiplier case at line 224 stays as is; replace `saveRow`'s first case with "drops NON_WRITTEN_KEYS" and add cases for: a changed type and vendor are sent; an unchanged stored pair is sent; a cleared vendor is sent as `''`; a type that is blank now and was blank when stored is not sent; type `0` is sent; a stored type-1-no-vendor row left unchanged sends `multiplier_source_type_id: 1` and no vendor (documents why `screenFormErrors` must block it first)
-- [ ] run `cd frontend && npm test` and `cd backend && go test ./...` - must pass before task 3
+- [x] add module-private `MULTIPLIER_KEYS` and move the vendor-required reasoning onto it. The reasoning now argues why the **soft delete** must not echo the pair: a type-1-no-vendor row would fail the whole batch
+- [x] shrink `NON_WRITTEN_KEYS` to `PATH_OWNED_KEYS` plus `placement_name` and `multiplier_source_type_name`, and rewrite its comment ("never written by any body")
+- [x] make `softDeleteBody` drop `NON_WRITTEN_KEYS` and `MULTIPLIER_KEYS`; leave `saveRow` dropping `NON_WRITTEN_KEYS` only, and extend its comment: the pair now rides the blank rule, a cleared vendor goes as `""`, an unset type is never sent (no default), and a type-1-no-vendor row is stopped earlier by `screenFormErrors`
+- [x] update the `PlacementDoohItem` comment in `backend/handlers/publishers.go`: the pair is now written by the edit Save and left out of the soft delete only
+- [x] update tests: the `NON_WRITTEN_KEYS` describe (the four never-written keys are absent from both bodies; length 4); the soft-delete multiplier case at line 224 stays as is; replace `saveRow`'s first case with "drops NON_WRITTEN_KEYS" and add cases for: a changed type and vendor are sent; an unchanged stored pair is sent; a cleared vendor is sent as `''`; a type that is blank now and was blank when stored is not sent; type `0` is sent; a stored type-1-no-vendor row left unchanged sends `multiplier_source_type_id: 1` and no vendor (documents why `screenFormErrors` must block it first)
+- [x] run `cd frontend && npm test` and `cd backend && go test ./...` - must pass before task 3
 
 ### Task 3: Form validation for the vendor
 

@@ -305,29 +305,31 @@ export function partitionSoftDeletable(rows) {
 // tests exercise.
 const PATH_OWNED_KEYS = ['publisher_id', 'placement_id']
 
-// Every key a write body — the soft delete's and the edit dialog's Save alike — leaves out. Each is
-// lossless to omit, for one of three reasons:
+// Every key no write body ever carries — neither the soft delete's nor the edit dialog's Save.
+// Each is lossless to omit:
 //   - `PATH_OWNED_KEYS`: filled in from the path, as above.
-//   - `multiplier_source_type_id`, `multiplier_vendor` (SSP-1161): writable, but *kept when
-//     omitted* — upstream leaves the stored values alone when an item does not carry them.
 //   - `placement_name` (SSP-1162), `multiplier_source_type_name` (SSP-1161): read-only, and
 //     ignored in request bodies anyway.
+export const NON_WRITTEN_KEYS = [
+  ...PATH_OWNED_KEYS,
+  'placement_name',
+  'multiplier_source_type_name',
+]
+
+// The multiplier pair (SSP-1161): writable, and *kept when omitted* — upstream leaves the stored
+// values alone when an item does not carry them. The edit dialog's Save writes it (the form edits
+// both fields); only `softDeleteBody` leaves it out.
 //
-// Echoing the multiplier pair back is not merely redundant but harmful. Upstream requires a
+// Echoing the pair back in a soft delete is not merely redundant but harmful. Upstream requires a
 // non-blank `multiplier_vendor` *in the same item* whenever it carries
 // `multiplier_source_type_id: 1`, and does not consult the stored row for it
 // (`placement.dooh.multiplier.vendor.required`). Its own docs record the accepted gap that lets a
 // screen be stored as type 1 with no vendor (dooh-settings-api-docs.md, Validation Rules, the
-// "Known gap (accepted)" note). Copying such a row's stored pair into a PUT would fail it — killing
-// the whole all-or-nothing soft-delete batch, and blocking Save on two fields the form only shows
-// read-only.
-export const NON_WRITTEN_KEYS = [
-  ...PATH_OWNED_KEYS,
-  'multiplier_source_type_id',
-  'multiplier_vendor',
-  'placement_name',
-  'multiplier_source_type_name',
-]
+// "Known gap (accepted)" note). Copying such a row's stored pair into the PUT would fail it — killing
+// the whole all-or-nothing soft-delete batch — and a delete never needs to change the multiplier.
+//
+// Module-private: the tests exercise it through `softDeleteBody` and `saveRow`.
+const MULTIPLIER_KEYS = ['multiplier_source_type_id', 'multiplier_vendor']
 
 // The "empty" test of the write filters in `softDeleteBody` and `saveRow`. Deliberately NOT
 // `isBlank`: trimming would turn stored whitespace in a nullable, non-required column into a NULL
@@ -359,7 +361,8 @@ const isEmptyValue = v => v == null || v === ''
 // Numeric zero survives on purpose — lat: 0 / lon: 0 is a real coordinate and width: 0 is
 // storable — so the test is `!= null && !== ''`, never truthiness.
 //
-// `NON_WRITTEN_KEYS` are dropped whatever they hold, for the reasons given above them.
+// `NON_WRITTEN_KEYS` and `MULTIPLIER_KEYS` are dropped whatever they hold, for the reasons given
+// above them.
 //
 // This shapes the body only; whether a row *can* be sent is `partitionSoftDeletable`.
 //
@@ -367,7 +370,9 @@ const isEmptyValue = v => v == null || v === ''
 export function softDeleteBody(screens) {
   const rows = screens.map(screen => {
     const row = Object.fromEntries(
-      Object.entries(screen).filter(([k, v]) => !NON_WRITTEN_KEYS.includes(k) && !isEmptyValue(v))
+      Object.entries(screen).filter(([k, v]) =>
+        !NON_WRITTEN_KEYS.includes(k) && !MULTIPLIER_KEYS.includes(k) && !isEmptyValue(v)
+      )
     )
     row.status = DELETED_STATUS
     return row
@@ -382,6 +387,13 @@ export function softDeleteBody(screens) {
 // overwrite, sending the blank (or omitting it) is how the column gets cleared — keeping it makes
 // the intent explicit. A blank that was blank already is dropped, as in `softDeleteBody`, so
 // opening and saving a screen does not rewrite its NULL columns as ''.
+//
+// Unlike the soft delete, the multiplier pair (`MULTIPLIER_KEYS`) is written here, through the
+// same blank rule: a vendor the user cleared goes as `""`, which clears it upstream; a type that
+// is blank and was blank when stored is never sent, so no default is applied (and the form offers
+// no blank option once a type is stored, since upstream cannot clear one). A stored type-1 row
+// with no vendor would therefore send `multiplier_source_type_id: 1` without a vendor and fail on
+// `placement.dooh.multiplier.vendor.required`; `screenFormErrors` stops it before the PUT.
 export function saveRow(updated, stored) {
   return Object.fromEntries(
     Object.entries(updated).filter(([k, v]) =>

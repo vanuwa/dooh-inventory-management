@@ -636,7 +636,7 @@ describe('multiplierVendorTooLong', () => {
 describe('NON_WRITTEN_KEYS', () => {
   const ownedAndReadOnly = {
     publisher_id: 12, placement_id: 34, placement_name: 'Amsterdam DOOH',
-    multiplier_source_type_id: 1, multiplier_source_type_name: 'Measurement Vendor Provided', multiplier_vendor: 'vistarmedia.com',
+    multiplier_source_type_name: 'Measurement Vendor Provided',
   }
 
   it('keeps every one of them out of the soft delete and the Save alike, set or not', () => {
@@ -653,9 +653,56 @@ describe('NON_WRITTEN_KEYS', () => {
 
 describe('saveRow', () => {
   it('drops NON_WRITTEN_KEYS even when non-blank and changed', () => {
-    const stored = fixtureScreen({ placement_name: 'Old', multiplier_vendor: 'a.com', multiplier_source_type_id: 1 })
-    const row = saveRow({ ...stored, publisher_id: 99, placement_name: 'New', multiplier_vendor: 'b.com' }, stored)
+    const stored = fixtureScreen({ placement_name: 'Old', multiplier_source_type_name: 'Unknown' })
+    const row = saveRow(
+      { ...stored, publisher_id: 99, placement_id: 98, placement_name: 'New', multiplier_source_type_name: 'Exchange Provided' },
+      stored
+    )
     for (const key of NON_WRITTEN_KEYS) expect(row).not.toHaveProperty(key)
+  })
+
+  it('sends a changed multiplier type and vendor', () => {
+    const stored = fixtureScreen({ multiplier_source_type_id: 2, multiplier_vendor: '' })
+    const row = saveRow({ ...stored, multiplier_source_type_id: 1, multiplier_vendor: 'vistarmedia.com' }, stored)
+    expect(row.multiplier_source_type_id).toBe(1)
+    expect(row.multiplier_vendor).toBe('vistarmedia.com')
+  })
+
+  it('sends an unchanged stored multiplier pair', () => {
+    const stored = fixtureScreen({ multiplier_source_type_id: 1, multiplier_vendor: 'vistarmedia.com' })
+    const row = saveRow({ ...stored }, stored)
+    expect(row.multiplier_source_type_id).toBe(1)
+    expect(row.multiplier_vendor).toBe('vistarmedia.com')
+  })
+
+  it("sends a cleared vendor as '' — that is how upstream clears it", () => {
+    const stored = fixtureScreen({ multiplier_source_type_id: 2, multiplier_vendor: 'vistarmedia.com' })
+    const row = saveRow({ ...stored, multiplier_vendor: '' }, stored)
+    expect(row.multiplier_vendor).toBe('')
+    expect(row.multiplier_source_type_id).toBe(2)
+  })
+
+  it('never sends a type that is blank now and was blank when stored — no default is applied', () => {
+    for (const blank of [null, '']) {
+      const stored = fixtureScreen({ multiplier_source_type_id: null, multiplier_vendor: '' })
+      const row = saveRow({ ...stored, multiplier_source_type_id: blank }, stored)
+      expect(row).not.toHaveProperty('multiplier_source_type_id')
+      expect(row).not.toHaveProperty('multiplier_vendor')
+    }
+  })
+
+  it('sends type 0 (Unknown) — zero is a value, not a blank', () => {
+    const stored = fixtureScreen({ multiplier_source_type_id: null })
+    const row = saveRow({ ...stored, multiplier_source_type_id: 0 }, stored)
+    expect(row).toHaveProperty('multiplier_source_type_id', 0)
+  })
+
+  it('sends a stored type 1 with no vendor as type 1 alone — screenFormErrors must block it first', () => {
+    // the accepted upstream gap: this item would fail on placement.dooh.multiplier.vendor.required
+    const stored = fixtureScreen({ multiplier_source_type_id: 1, multiplier_vendor: '' })
+    const row = saveRow({ ...stored }, stored)
+    expect(row.multiplier_source_type_id).toBe(1)
+    expect(row).not.toHaveProperty('multiplier_vendor')
   })
 
   it('drops a key that is blank now and was blank when stored', () => {
