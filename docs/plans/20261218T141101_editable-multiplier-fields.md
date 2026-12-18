@@ -199,11 +199,11 @@
 - Modify: `frontend/src/utils/screenStatus.js`
 - Modify: `frontend/src/utils/screenStatus.test.js`
 
-- [ ] extend `screenFormErrors` with the vendor-required (`true`) and vendor-length (`'range'`) checks, and note in its comment that the first mirrors `placement.dooh.multiplier.vendor.required` and catches the stored type-1-no-vendor gap before the PUT
-- [ ] extend `validationMessage`'s out-of-range sentence with the vendor bound, quoted from `MAX_MULTIPLIER_VENDOR_LENGTH`
-- [ ] write tests: type `'1'` with a blank or whitespace vendor → `true`; type `'1'` with a vendor → no error; type `2` with a blank vendor → no error; an over-long vendor under any type → `'range'`; a whitespace-only vendor over 255 characters under type `'1'` → `'range'` (the length check wins); the stored-gap row (type `1`, vendor `''`) → `true`
-- [ ] write tests: `validationMessage` with a vendor `true` error asks for the required fields; with a vendor `'range'` error it names `multiplier_vendor` and contains the exact phrase `multiplier vendor at most ${MAX_MULTIPLIER_VENDOR_LENGTH} characters` (255 alone is too weak an assertion: player id and player name already print it)
-- [ ] run `cd frontend && npm test` - must pass before task 4
+- [x] extend `screenFormErrors` with the vendor-required (`true`) and vendor-length (`'range'`) checks, and note in its comment that the first mirrors `placement.dooh.multiplier.vendor.required` and catches the stored type-1-no-vendor gap before the PUT
+- [x] extend `validationMessage`'s out-of-range sentence with the vendor bound, quoted from `MAX_MULTIPLIER_VENDOR_LENGTH`
+- [x] write tests: type `'1'` with a blank or whitespace vendor → `true`; type `'1'` with a vendor → no error; type `2` with a blank vendor → no error; an over-long vendor under any type → `'range'`; a whitespace-only vendor over 255 characters under type `'1'` → `'range'` (the length check wins); the stored-gap row (type `1`, vendor `''`) → `true`
+- [x] write tests: `validationMessage` with a vendor `true` error asks for the required fields; with a vendor `'range'` error it names `multiplier_vendor` and contains the exact phrase `multiplier vendor at most ${MAX_MULTIPLIER_VENDOR_LENGTH} characters` (255 alone is too weak an assertion: player id and player name already print it)
+- [x] run `cd frontend && npm test` - must pass before task 4
 
 ### Task 4: Editable fields in the screen form
 

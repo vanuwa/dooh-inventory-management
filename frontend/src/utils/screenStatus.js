@@ -414,6 +414,12 @@ export function saveRow(updated, stored) {
 // malformed code is `placement.dooh.state.code.invalid` whatever the country, and only a
 // well-formed one is compared with a non-blank country (`...state.code.country.mismatch`, which
 // upstream also skips for a blank country_code — that is its own required-field gap).
+//
+// The vendor-required check mirrors `placement.dooh.multiplier.vendor.required`: type 1 needs a
+// non-blank vendor in the same item, whatever is stored. It is also what stops a screen stored as
+// type 1 with no vendor (an upstream gap) before the PUT, since `saveRow` sends its type 1 alone.
+// The vendor length is checked second so it wins over `true` for a whitespace-only value over
+// the limit, which upstream's untrimmed `@Size` rejects too.
 export function screenFormErrors(values, requiredFields) {
   const errors = {}
   for (const field of requiredFields) {
@@ -421,6 +427,8 @@ export function screenFormErrors(values, requiredFields) {
   }
   for (const field of outOfRangeFields(values)) errors[field] = 'range'
   if (playerNameTooLong(values)) errors.player_name = 'range'
+  if (multiplierVendorRequired(values) && isBlank(values.multiplier_vendor)) errors.multiplier_vendor = true
+  if (multiplierVendorTooLong(values)) errors.multiplier_vendor = 'range'
   if (!isBlank(values.state_code)) {
     if (!isStateCodeWellFormed(values.state_code)) errors.state_code = 'format'
     else if (!isBlank(values.country_code) && !stateMatchesCountry(values.state_code, values.country_code)) {
@@ -439,7 +447,7 @@ export function validationMessage(errors) {
   if (errors.state_code === 'format') parts.push('State code must be an ISO 3166-2 code: the two-letter country code, a dash and one to three letters or digits (e.g. NL-NH).')
   if (errors.state_code === 'mismatch') parts.push('State code must belong to the selected country (its first two letters must equal the country code).')
   const outOfRange = Object.keys(errors).filter(field => errors[field] === 'range')
-  if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM at least ${MIN_CPM}, avg weekly audience between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}, player name at most ${MAX_PLAYER_NAME_LENGTH} characters.`)
+  if (outOfRange.length > 0) parts.push(`Out of range: ${outOfRange.join(', ')} — latitude within ±${LAT_BOUNDS[1]}, longitude within ±${LON_BOUNDS[1]}, player id at most ${MAX_PLAYER_ID_LENGTH} characters, street at most ${MAX_STREET_LENGTH} characters, street number at most ${MAX_STREET_NUMBER_LENGTH} characters, CPM at least ${MIN_CPM}, avg weekly audience between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}, player name at most ${MAX_PLAYER_NAME_LENGTH} characters, multiplier vendor at most ${MAX_MULTIPLIER_VENDOR_LENGTH} characters.`)
   return parts.join(' ')
 }
 

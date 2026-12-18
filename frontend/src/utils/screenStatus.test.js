@@ -780,6 +780,38 @@ describe('screenFormErrors', () => {
     expect(screenFormErrors({ ...valid(), state_code: 'NLNH', country_code: '' }, required))
       .toEqual({ state_code: 'format', country_code: true })
   })
+
+  it('requires a non-blank vendor for type 1, from the select or a stored row', () => {
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: '1', multiplier_vendor: '' }, required))
+      .toEqual({ multiplier_vendor: true })
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: '1', multiplier_vendor: '   ' }, required))
+      .toEqual({ multiplier_vendor: true })
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: '1', multiplier_vendor: 'vistarmedia.com' }, required))
+      .toEqual({})
+  })
+
+  it('does not require a vendor for another type', () => {
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: 2, multiplier_vendor: '' }, required)).toEqual({})
+  })
+
+  it('marks a vendor over the limit as range under any type', () => {
+    const tooLong = 'v'.repeat(MAX_MULTIPLIER_VENDOR_LENGTH + 1)
+    for (const type of [null, '', '0', '1', 2, 3]) {
+      expect(screenFormErrors({ ...valid(), multiplier_source_type_id: type, multiplier_vendor: tooLong }, required))
+        .toEqual({ multiplier_vendor: 'range' })
+    }
+  })
+
+  it('lets the length check win for a whitespace-only vendor over the limit under type 1', () => {
+    const spaces = ' '.repeat(MAX_MULTIPLIER_VENDOR_LENGTH + 1)
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: '1', multiplier_vendor: spaces }, required))
+      .toEqual({ multiplier_vendor: 'range' })
+  })
+
+  it('blocks a screen stored as type 1 with no vendor (the upstream gap) before the PUT', () => {
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: 1, multiplier_vendor: '' }, required))
+      .toEqual({ multiplier_vendor: true })
+  })
 })
 
 describe('validationMessage', () => {
@@ -803,6 +835,16 @@ describe('validationMessage', () => {
     expect(message).toContain(`CPM at least ${MIN_CPM}`)
     expect(message).toContain(`between ${AVG_WEEKLY_AUDIENCE_BOUNDS[0].toLocaleString('en-US')} and ${AVG_WEEKLY_AUDIENCE_BOUNDS[1].toLocaleString('en-US')}`)
     expect(message).toContain(`player name at most ${MAX_PLAYER_NAME_LENGTH} characters`)
+  })
+
+  it('asks for the required fields for a missing vendor', () => {
+    expect(validationMessage({ multiplier_vendor: true })).toBe('Please fill in all required fields (marked with *).')
+  })
+
+  it('names a too-long vendor and quotes its bound from the exported constant', () => {
+    const message = validationMessage({ multiplier_vendor: 'range' })
+    expect(message).toContain('Out of range: multiplier_vendor')
+    expect(message).toContain(`multiplier vendor at most ${MAX_MULTIPLIER_VENDOR_LENGTH} characters`)
   })
 
   it('combines every kind in one message', () => {
