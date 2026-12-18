@@ -7,11 +7,18 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"dooh-backend/config"
 )
 
 const maxUploadBytes = 50 << 20 // 50 MB
+
+// listableJobTypes is the allowlist for ListJobs' optional jobType filter (case-sensitive).
+var listableJobTypes = map[string]bool{
+	"PLACEMENT_DOOH":  true,
+	"DOOH_MULTIPLIER": true,
+}
 
 type taskDto struct {
 	ID                 int64    `json:"id"`
@@ -65,11 +72,22 @@ func (h *BulkUploadJobsHandler) ListJobs(w http.ResponseWriter, r *http.Request)
 
 	page, limit, offset := parsePage(r.URL.Query())
 
+	// Upstream applies job-type through BulkUploadJobType.valueOf, so a value outside the enum
+	// fails there with a non-400 error; only the two DOOH types the UI offers are forwarded.
+	jobType := strings.TrimSpace(r.URL.Query().Get("jobType"))
+	if jobType != "" && !listableJobTypes[jobType] {
+		http.Error(w, "invalid jobType", http.StatusBadRequest)
+		return
+	}
+
 	params := url.Values{}
 	params.Set("sort", "-id")
 	params.Set("offset", strconv.Itoa(offset))
 	params.Set("limit", strconv.Itoa(limit))
-	params.Set("job_type", "PLACEMENT_DOOH")
+	// Upstream spells it job-type (hyphen) and silently ignores an unknown parameter name.
+	if jobType != "" {
+		params.Set("job-type", jobType)
+	}
 
 	upstreamPath := fmt.Sprintf("/publisher/v1/publishers/%s/bulk-upload-jobs?%s", publisherID, params.Encode())
 

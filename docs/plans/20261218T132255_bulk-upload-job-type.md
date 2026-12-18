@@ -153,17 +153,17 @@
 - Modify: `backend/handlers/bulk_upload_jobs.go`
 - Modify: `backend/server_test.go`
 
-- [ ] in `ListJobs`, remove `params.Set("job_type", "PLACEMENT_DOOH")`
-- [ ] read and trim `r.URL.Query().Get("jobType")`. Answer `400 invalid jobType` for a non-empty value
+- [x] in `ListJobs`, remove `params.Set("job_type", "PLACEMENT_DOOH")`
+- [x] read and trim `r.URL.Query().Get("jobType")`. Answer `400 invalid jobType` for a non-empty value
       outside `{PLACEMENT_DOOH, DOOH_MULTIPLIER}` before any upstream call. Otherwise set
       `params.Set("job-type", v)` when non-empty
-- [ ] write tests: `jobType=DOOH_MULTIPLIER` and `jobType=PLACEMENT_DOOH` each reach upstream as
+- [x] write tests: `jobType=DOOH_MULTIPLIER` and `jobType=PLACEMENT_DOOH` each reach upstream as
       `job-type=<value>`, with `sort=-id`, `offset` and `limit` intact and the jobs and total mapped
-- [ ] write tests: no `jobType` (and a whitespace-only one) sends neither `job-type` nor `job_type`
+- [x] write tests: no `jobType` (and a whitespace-only one) sends neither `job-type` nor `job_type`
       upstream
-- [ ] write tests: an unknown value (`DSP_BUYER`, `foo`, lowercase `dooh_multiplier`) is a 400, and the
+- [x] write tests: an unknown value (`DSP_BUYER`, `foo`, lowercase `dooh_multiplier`) is a 400, and the
       mock upstream records no call
-- [ ] run `cd backend && go test ./...`: must pass before task 2
+- [x] run `cd backend && go test ./...`: must pass before task 2
 
 ### Task 2: Add the pure bulk-upload job-type helpers
 

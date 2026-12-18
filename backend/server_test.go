@@ -4154,3 +4154,126 @@ func TestLookups_ProxiesUpstreamError(t *testing.T) {
 		}
 	}
 }
+
+// --- Bulk upload jobs ---
+
+const mockBulkUploadJobsBody = `{"bulk_upload_jobs":[{"id":7,"job_type":"DOOH_MULTIPLIER","file_name":"m.csv","job_status":"FINISHED","owner_object_id":42,"tasks":[]},{"id":6,"job_type":"PLACEMENT_DOOH","file_name":"p.xlsx","job_status":"FINISHED","owner_object_id":42,"tasks":[]}],"totalNumberOfElemements":12}`
+
+// getBulkUploadJobs calls the jobs list proxy for publisher 42 with the given query string.
+func getBulkUploadJobs(t *testing.T, appURL, query string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, appURL+"/api/publishers/42/bulk-upload-jobs"+query, nil)
+	req.Header.Set("X-Access-Token", "mock-access-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+// TestBulkUploadJobs_JobTypeFilter covers the Upload Jobs grid's type filter: our camelCase
+// jobType reaches upstream as job-type (hyphen; upstream silently ignores any other name), a
+// padded value is trimmed, and a blank or absent one sends no type parameter at all, so the
+// list keeps every type. The old job_type parameter must never be sent.
+func TestBulkUploadJobs_JobTypeFilter(t *testing.T) {
+	base := url.Values{"sort": {"-id"}, "offset": {"20"}, "limit": {"10"}}
+	with := func(jobType string) url.Values {
+		q := url.Values{}
+		for k, v := range base {
+			q[k] = v
+		}
+		q.Set("job-type", jobType)
+		return q
+	}
+	tests := []struct {
+		name      string
+		query     string
+		wantQuery url.Values // the whole upstream query
+	}{
+		{"DOOH_MULTIPLIER", "?page=3&limit=10&jobType=DOOH_MULTIPLIER", with("DOOH_MULTIPLIER")},
+		{"PLACEMENT_DOOH", "?page=3&limit=10&jobType=PLACEMENT_DOOH", with("PLACEMENT_DOOH")},
+		{"padded value trimmed", "?page=3&limit=10&jobType=%20DOOH_MULTIPLIER%20", with("DOOH_MULTIPLIER")},
+		{"absent", "?page=3&limit=10", base},
+		{"empty", "?page=3&limit=10&jobType=", base},
+		{"whitespace only", "?page=3&limit=10&jobType=%20%20", base},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			upstream := mockUpstream(t, map[string]http.HandlerFunc{
+				"/publisher/v1/publishers/42/bulk-upload-jobs": func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					if got := r.URL.Query(); !reflect.DeepEqual(got, tc.wantQuery) {
+						t.Errorf("upstream query: want %v, got %v", tc.wantQuery, got)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.Write([]byte(mockBulkUploadJobsBody))
+				},
+			})
+
+			app := appServer(t, upstream.URL)
+			resp := getBulkUploadJobs(t, app.URL, tc.query)
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status: want 200, got %d", resp.StatusCode)
+			}
+			if !called {
+				t.Fatal("upstream: want the jobs list to be called, it was not")
+			}
+
+			var body struct {
+				Jobs []struct {
+					ID      int64  `json:"id"`
+					JobType string `json:"job_type"`
+				} `json:"jobs"`
+				Total int `json:"total"`
+				Page  int `json:"page"`
+				Limit int `json:"limit"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if len(body.Jobs) != 2 || body.Jobs[0].ID != 7 || body.Jobs[0].JobType != "DOOH_MULTIPLIER" ||
+				body.Jobs[1].ID != 6 || body.Jobs[1].JobType != "PLACEMENT_DOOH" {
+				t.Errorf("jobs: want ids 7 (DOOH_MULTIPLIER), 6 (PLACEMENT_DOOH), got %+v", body.Jobs)
+			}
+			if body.Total != 12 || body.Page != 3 || body.Limit != 10 {
+				t.Errorf("paging: want total 12, page 3, limit 10, got %d, %d, %d", body.Total, body.Page, body.Limit)
+			}
+		})
+	}
+}
+
+// TestBulkUploadJobs_InvalidJobTypeIs400 covers the allowlist: upstream resolves job-type with
+// BulkUploadJobType.valueOf, which fails on an unknown value with a non-400 error, so anything
+// but the two DOOH types the UI offers is refused before upstream is called. The allowlist is
+// case-sensitive and excludes the enum's non-DOOH types.
+func TestBulkUploadJobs_InvalidJobTypeIs400(t *testing.T) {
+	for _, jobType := range []string{"DSP_BUYER", "foo", "dooh_multiplier"} {
+		t.Run(jobType, func(t *testing.T) {
+			called := false
+			upstream := mockUpstream(t, map[string]http.HandlerFunc{
+				"/": func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					w.Write([]byte(mockBulkUploadJobsBody))
+				},
+			})
+
+			app := appServer(t, upstream.URL)
+			resp := getBulkUploadJobs(t, app.URL, "?jobType="+url.QueryEscape(jobType))
+
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status: want 400, got %d", resp.StatusCode)
+			}
+			if called {
+				t.Error("upstream was called for an invalid jobType")
+			}
+			b, _ := io.ReadAll(resp.Body)
+			if !strings.Contains(string(b), "invalid jobType") {
+				t.Errorf("body: want it to mention invalid jobType, got %q", b)
+			}
+		})
+	}
+}
