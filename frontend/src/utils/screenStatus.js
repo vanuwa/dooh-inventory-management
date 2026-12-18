@@ -1,11 +1,11 @@
 // Everything this app decides about a DOOH screen's `status`, and every rule for what a screen
 // write may carry, lives here as pure functions: vitest runs in the node environment in this repo,
 // so a rule inside a component cannot be tested at all — a rule in this module can. That covers the
-// request shaping of the screens fetch, the soft and hard delete and the edit dialog's Save, the
-// required-field and bound checks the delete dialog and the screen form share (with the form's own
-// `screenFormErrors` / `validationMessage`), and the CSV export's column order: each is a part
-// whose regressions would otherwise be invisible. Rendering an upstream error body is not a screen
-// rule and lives in `utils/formatApiError.js`.
+// request shaping of the screens fetch, the soft and hard delete, the edit dialog's Save and the
+// create dialog's POST row, the required-field and bound checks the delete dialog and the screen
+// form share (with the form's own `screenFormErrors` / `validationMessage`), and the CSV export's
+// column order: each is a part whose regressions would otherwise be invisible. Rendering an
+// upstream error body is not a screen rule and lives in `utils/formatApiError.js`.
 //
 // Visibility rule for the file: every named rule helper is exported and tested directly,
 // so which round a rule landed in is not visible in the export surface.
@@ -245,7 +245,7 @@ export const MAX_MULTIPLIER_VENDOR_LENGTH = 255
 // actually keeping the type. Stored `0` (Unknown) is a set type.
 export function multiplierSourceTypeOptions(storedId) {
   const options = MULTIPLIER_SOURCE_TYPES.map(({ id, name }) => ({ value: String(id), label: name }))
-  return storedId == null || storedId === '' ? [{ value: '', label: '—' }, ...options] : options
+  return isEmptyValue(storedId) ? [{ value: '', label: '—' }, ...options] : options
 }
 
 // The display name of a screen's source type: the table's name for its id; `null` when no type is
@@ -254,7 +254,7 @@ export function multiplierSourceTypeOptions(storedId) {
 // there is no fallback.
 export function multiplierSourceTypeLabel(screen) {
   const id = screen?.multiplier_source_type_id
-  if (id == null || id === '') return null
+  if (isEmptyValue(id)) return null
   return MULTIPLIER_SOURCE_TYPES.find(t => String(t.id) === String(id))?.name ?? null
 }
 
@@ -331,9 +331,9 @@ export const NON_WRITTEN_KEYS = [
 // Module-private: the tests exercise it through `softDeleteBody` and `saveRow`.
 const MULTIPLIER_KEYS = ['multiplier_source_type_id', 'multiplier_vendor']
 
-// The "empty" test of the write filters in `softDeleteBody` and `saveRow`. Deliberately NOT
-// `isBlank`: trimming would turn stored whitespace in a nullable, non-required column into a NULL
-// write, which is the very loss these filters avoid.
+// The "empty" test of the write filters in `softDeleteBody`, `saveRow` and `createRow`.
+// Deliberately NOT `isBlank`: trimming would turn stored whitespace in a nullable, non-required
+// column into a NULL write, which is the very loss these filters avoid.
 const isEmptyValue = v => v == null || v === ''
 
 // Body for the soft delete: the selected rows, flipped to `status: 'deleted'`.
@@ -429,7 +429,7 @@ export function coerceTypes(vals) {
 // absent int or float field, so an unset `multiplier_source_type_id` reaches the POST as `null`,
 // which upstream treats as absent and so stores no type (there is no default).
 export function createRow(values) {
-  return coerceTypes(Object.fromEntries(Object.entries(values).filter(([, v]) => v != null && v !== '')))
+  return coerceTypes(Object.fromEntries(Object.entries(values).filter(([, v]) => !isEmptyValue(v))))
 }
 
 // The edit/create form's field errors: `true` for a missing required field, `'range'` for an

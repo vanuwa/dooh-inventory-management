@@ -55,7 +55,7 @@ const SCREEN_FIELDS = [
   ['CPM',                    'cpm',                         true,  'number', true,  'pricePair'],
   ['Currency Code',          'currency_code',               true,  'text',   true,  'pricePair'],
   ['Allowed Content',        'allowed_content',             true,  'text',   true],
-  ['Multiplier Source Type', 'multiplier_source_type_id',   true,  'number', false, 'multiplierSourceType'],
+  ['Multiplier Source Type', 'multiplier_source_type_id',   true,  'text',   false, 'multiplierSourceType'],
   ['Multiplier Vendor',      'multiplier_vendor',           true,  'text',   false, 'multiplierVendor'],
 ]
 
@@ -485,7 +485,8 @@ export default function PlacementDetail() {
     setSaveLoading(true)
     setSaveError('')
     const updated = coerceTypes(editValues)
-    // which keys are sent, and why, is `saveRow`'s call (utils/screenStatus.js)
+    // typed first by `coerceTypes` (the grid and the open modal show this coerced row too); which
+    // keys are sent, and why, is `saveRow`'s call (utils/screenStatus.js)
     const payload = saveRow(updated, selectedScreen)
     const body = { dooh_settings: [payload] }
     try {
