@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-18
+
+### Features
+- New bulk upload jobs can now be created as **DOOH_MULTIPLIER** as well as **PLACEMENT_DOOH**, picked in the form's **Job Type** list. A **DOOH_MULTIPLIER** job accepts a **.csv** file as well as **.xlsx**; changing the job type clears a file already chosen
+- The **Upload Jobs** list has a **Job Type** filter. It starts on **All job types**, and goes back to it after an upload so the new job is always listed
+
 ## 2026-12-15
 
 ### Features

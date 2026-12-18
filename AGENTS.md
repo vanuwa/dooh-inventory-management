@@ -63,7 +63,7 @@ The upstream OAuth response has a non-standard shape — `{value, refreshToken: 
 | `handlers/proxy.go` | Core `doRequest`, `writeJSON`, `writeProxyResponse` helpers used by all handlers; `EnvHeader` plus the `upstreamEnv` / `upstreamBaseURL` per-request resolvers |
 | `handlers/publishers.go` | Publishers list/detail, placements, users, DOOH settings (list/item/PUT/bulk DELETE), `resolveTotal` pagination helper |
 | `handlers/report.go` | Report preview, generation, and status polling for placements and publishers |
-| `handlers/bulk_upload_jobs.go` | Bulk upload jobs list + create (multipart file upload) |
+| `handlers/bulk_upload_jobs.go` | Bulk upload jobs list + create (multipart file upload). The list takes an optional `jobType` filter (trimmed; blank means every type, as before), allowlisted to `PLACEMENT_DOOH` / `DOOH_MULTIPLIER` (case-sensitive) and answered `400 invalid jobType` otherwise without calling upstream, whose `BulkUploadJobType.valueOf` would fail on it with a non-400 error. It goes upstream as `job-type` (hyphen), one type per request: upstream **silently ignores an unknown parameter**, which is why the old hardcoded `job_type=PLACEMENT_DOOH` never filtered anything. Create passes the multipart body through; upstream validates its `job_type` |
 | `handlers/lookups.go` | Country/state lookup proxies (`/lookup/v1/countries`, `/lookup/v1/states`, SSP-1208): forward no parameters / only a non-blank `country_code` (a whitespace-only one is dropped), bodies (a gateway 403 included) passed through |
 | `handlers/dooh_metadata.go` | DOOH metadata feed proxy (`/demand-partner/v1/dooh-metadata`): filter-name translation, `limit+1` has-more sentinel, items passed through raw |
 | `config/config_test.go` | Unit tests for the `Env()` lookup and `Load()` environment defaults |
@@ -84,7 +84,7 @@ GET  /api/publishers/{publisherId}/placements/{placementId}/dooh-settings?page&l
 GET  /api/publishers/{publisherId}/placements/{placementId}/dooh-settings/{screenId}
 PUT  /api/publishers/{publisherId}/placements/{placementId}/dooh-settings   ← edit screen; also the bulk soft delete (rows sent back with status: "deleted")
 DELETE /api/publishers/{publisherId}/placements/{placementId}/dooh-settings?ids=1,2,3  ← permanently delete screens (admin-only upstream; the opt-in path)
-GET  /api/publishers/{publisherId}/bulk-upload-jobs
+GET  /api/publishers/{publisherId}/bulk-upload-jobs?page&limit&jobType ← jobType: PLACEMENT_DOOH | DOOH_MULTIPLIER, absent = all
 POST /api/publishers/{publisherId}/bulk-upload-jobs                  ← upload file
 GET  /api/dooh-metadata?page&limit&country&publisherId&sort          ← DOOH Metadata table + map
 GET  /api/lookup/countries                                           ← country catalogue (screen form + DOOH Metadata filter)
@@ -114,7 +114,7 @@ Every route accepts the optional `X-Api-Env` header (`production` | `acceptance`
 | `pages/UserPage.jsx` | User profile (email, business unit, roles) |
 | `components/Layout.jsx` | Header with nav, API environment switcher, user avatar, logout, outdated-version banner, non-production accent strip |
 | `components/ReportingTab.jsx` | Shared reporting UI (placement + publisher), driven by `hooks/useReportTab.js` |
-| `components/BulkUploadJobsTab.jsx` | Jobs grid with per-task detail modal + file upload |
+| `components/BulkUploadJobsTab.jsx` | Jobs grid with per-task detail modal + file upload. The form's **Job Type** select (`PLACEMENT_DOOH` default, `DOOH_MULTIPLIER`; disabled while uploading) sets the multipart `job_type` and the file input's `accept` (`.csv` only for `DOOH_MULTIPLIER`); changing it clears the chosen file (re-mounted via `fileInputKey`) and the last result. The grid's **Job Type** filter (default **All job types**) sets the filter and page 1 in one handler, so one fetch; a successful upload resets it to **All** and page 1 so the new job is listed |
 | `components/PublisherUsersTab.jsx` | Publisher users grid |
 | `components/PaginationControls.jsx` | Shared pagination controls |
 | `components/ScreenMap.jsx` | DOOH map container: fetch, cap/no-coords banners, dynamic height, basemap switcher |
@@ -125,6 +125,7 @@ Every route accepts the optional `X-Api-Env` header (`production` | `acceptance`
 | `utils/format.js` | Shared display formatters (`fmtNamedId`, `fmtNameOrId` — both `(name, id)` — and `fmtStreet`; whitespace-only counts as blank) and the shared `isBlank` that `utils/screenStatus.js` and the edit form import; covered by `utils/format.test.js` |
 | `utils/screenStatus.js` | Every screen-`status` decision and every screen write/validation rule as pure functions: `SCREEN_STATUS_OPTIONS`, `screenStatusBadge`, `softDeleteBody`, `saveRow`, `NON_WRITTEN_KEYS`, `partitionSoftDeletable`, `playerNameTooLong`, the screen form's `screenFormErrors` / `validationMessage`, and the CSV's `SCREEN_CSV_COLUMNS` |
 | `utils/geoLookups.js` | Pure helpers for the Country/State pickers: `statesPath`, `lookupCacheKey`, `canonicalCountryCode`, `canonicalStateCode`, `countrySelectOptions`, `stateSelectOptions`, `stateMatchesCountry`, `stateCodeAfterCountryChange`, `isCountryCodeComplete`, `isStateCodeWellFormed`; covered by `utils/geoLookups.test.js` |
+| `utils/bulkUploadJobs.js` | Every bulk-upload job-type decision: `JOB_TYPES`, `DEFAULT_JOB_TYPE`, `JOB_TYPE_FILTER_OPTIONS` (`''` = All, which sends no `jobType`), `UPLOAD_FILE_TYPES` (`accept` + label per type), `jobsQuery`, `createJobBody`; covered by `utils/bulkUploadJobs.test.js` |
 | `utils/lookupCache.js` | The promise cache (`cachedLoad`) and response check (`fetchList`) behind `hooks/useGeoLookups.js`, lifted out so their eviction rules are tested (`utils/lookupCache.test.js`) |
 | `constants/apiEnvironments.js`, `utils/apiEnvironment.js` | Environment table (`API_ENVIRONMENTS`, `DEFAULT_API_ENV`) and its pure helpers (`isKnownApiEnv`, `scopedKey`, `apiEnvHost`, `apiEnvBanner`, `readApiEnv`, `writeApiEnv`, `readScoped`, `writeScoped`, `removeScoped`, `migrateLegacyKeys`, and for sign-out `storedSessions` and `clearSignedInData`) |
 

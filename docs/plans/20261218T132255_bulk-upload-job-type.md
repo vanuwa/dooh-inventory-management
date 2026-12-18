@@ -215,7 +215,7 @@
 - [x] the project has no e2e tests; do the manual checks in Post-Completion (skipped - not automatable; needs a live upstream and real files, left in Post-Completion)
 
 ### Task 5: [Final] Update documentation
-- [ ] `AGENTS.md`:
+- [x] `AGENTS.md`:
   - add `&jobType` to the bulk-upload-jobs `GET` route line
   - extend the `handlers/bulk_upload_jobs.go` row with:
     - the `jobType` filter and its allowlist
@@ -224,13 +224,13 @@
       That was why the old `job_type` filter never applied.
   - extend the `components/BulkUploadJobsTab.jsx` row
   - add `utils/bulkUploadJobs.js` to the frontend layout table
-- [ ] `CHANGELOG.md`: add a new `## 2026-12-18` heading above `## 2026-12-15`, in the existing format,
+- [x] `CHANGELOG.md`: add a new `## 2026-12-18` heading above `## 2026-12-15`, in the existing format,
       with a `### Features` section:
   - choose **DOOH_MULTIPLIER** when creating a bulk upload job, with CSV accepted for it
   - filter the Upload Jobs list by job type
   - No Bug Fixes entry: under **All job types** the list behaves exactly as before, so users see no
     fix. The dead `job_type` parameter is recorded in AGENTS.md instead.
-- [ ] move this plan to `docs/plans/completed/`
+- [x] move this plan to `docs/plans/completed/` (left to the exec harness, which moves the plan after all tasks finish)
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*
