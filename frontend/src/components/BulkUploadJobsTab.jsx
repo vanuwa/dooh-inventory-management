@@ -3,6 +3,9 @@ import { apiFetch } from '../api.js'
 import JobStatusBadge from './JobStatusBadge.jsx'
 import PaginationControls from './PaginationControls.jsx'
 import { tableStyles } from '../styles/tables.js'
+import {
+  JOB_TYPES, DEFAULT_JOB_TYPE, JOB_TYPE_FILTER_OPTIONS, UPLOAD_FILE_TYPES, jobsQuery, createJobBody,
+} from '../utils/bulkUploadJobs.js'
 
 function JobDetailsModal({ job, onClose }) {
   const tasks = job.tasks ?? []
@@ -104,8 +107,11 @@ export default function BulkUploadJobsTab({ publisherId }) {
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobsError, setJobsError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
+  const [jobTypeFilter, setJobTypeFilter] = useState('')
   const jobsLimit = 20
 
+  const [jobType, setJobType] = useState(DEFAULT_JOB_TYPE)
+  const [fileInputKey, setFileInputKey] = useState(0)
   const [uploadFile, setUploadFile] = useState(null)
   const [uploadResult, setUploadResult] = useState(null)
   const [uploading, setUploading] = useState(false)
@@ -117,7 +123,7 @@ export default function BulkUploadJobsTab({ publisherId }) {
     setJobsLoading(true)
     setJobsError('')
     const controller = new AbortController()
-    apiFetch(`/publishers/${publisherId}/bulk-upload-jobs?page=${jobsPage}&limit=${jobsLimit}`, { signal: controller.signal })
+    apiFetch(`/publishers/${publisherId}/bulk-upload-jobs${jobsQuery({ page: jobsPage, limit: jobsLimit, jobType: jobTypeFilter })}`, { signal: controller.signal })
       .then(r => r.json())
       .then(data => {
         setJobs(data.jobs ?? [])
@@ -130,7 +136,22 @@ export default function BulkUploadJobsTab({ publisherId }) {
         setJobsLoading(false)
       })
     return () => controller.abort()
-  }, [publisherId, jobsPage, refreshTick])
+  }, [publisherId, jobsPage, jobTypeFilter, refreshTick])
+
+  // A file picked for one type must not be submitted as the other (a .csv is DOOH_MULTIPLIER
+  // only), and a file input cannot be cleared through state, so the key re-mounts it.
+  function handleJobTypeChange(value) {
+    setJobType(value)
+    setUploadFile(null)
+    setUploadResult(null)
+    setFileInputKey(k => k + 1)
+  }
+
+  // Filter and page change in one handler so React batches them into a single fetch.
+  function handleJobTypeFilterChange(value) {
+    setJobTypeFilter(value)
+    setJobsPage(1)
+  }
 
   async function handleCreateJob(e) {
     e.preventDefault()
@@ -138,7 +159,7 @@ export default function BulkUploadJobsTab({ publisherId }) {
     setUploading(true)
     setUploadResult(null)
     const formData = new FormData()
-    formData.append('body', JSON.stringify({ job_type: 'PLACEMENT_DOOH', owner_object_id: parseInt(publisherId, 10) }))
+    formData.append('body', createJobBody(jobType, publisherId))
     formData.append('file', uploadFile)
     try {
       const res = await apiFetch(`/publishers/${publisherId}/bulk-upload-jobs`, { method: 'POST', body: formData })
@@ -152,6 +173,11 @@ export default function BulkUploadJobsTab({ publisherId }) {
       setUploadResult({ status: res.status, statusText: res.statusText, jobId, ok: res.ok, errorBody })
       if (res.ok) {
         setUploadFile(null)
+        setFileInputKey(k => k + 1)
+        // Show the new job whatever the grid was filtered to; the tick covers the case where
+        // the filter and the page were already '' and 1.
+        setJobTypeFilter('')
+        setJobsPage(1)
         setRefreshTick(t => t + 1)
       }
     } catch (err) {
@@ -174,17 +200,25 @@ export default function BulkUploadJobsTab({ publisherId }) {
         <form onSubmit={handleCreateJob}>
           <div style={s.formRow}>
             <span style={s.formLabel}>Job Type</span>
-            <span style={s.formValue}>PLACEMENT_DOOH</span>
+            <select
+              style={s.select}
+              value={jobType}
+              onChange={e => handleJobTypeChange(e.target.value)}
+              disabled={uploading}
+            >
+              {JOB_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
+            </select>
           </div>
           <div style={s.formRow}>
             <span style={s.formLabel}>Publisher ID</span>
             <span style={s.formValue}>{publisherId}</span>
           </div>
           <div style={s.formRow}>
-            <span style={s.formLabel}>File (.xlsx)</span>
+            <span style={s.formLabel}>{UPLOAD_FILE_TYPES[jobType].label}</span>
             <input
+              key={fileInputKey}
               type="file"
-              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              accept={UPLOAD_FILE_TYPES[jobType].accept}
               onChange={e => setUploadFile(e.target.files[0] ?? null)}
               style={{ fontSize: '0.875rem' }}
             />
@@ -206,9 +240,19 @@ export default function BulkUploadJobsTab({ publisherId }) {
 
       <div style={s.gridHeader}>
         <h3 style={s.sectionTitle}>Upload Jobs</h3>
-        <button style={s.refreshBtn} onClick={() => setRefreshTick(t => t + 1)}>
-          Refresh
-        </button>
+        <div style={s.gridActions}>
+          <select
+            style={s.select}
+            value={jobTypeFilter}
+            onChange={e => handleJobTypeFilterChange(e.target.value)}
+            aria-label="Job type filter"
+          >
+            {JOB_TYPE_FILTER_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <button style={s.refreshBtn} onClick={() => setRefreshTick(t => t + 1)}>
+            Refresh
+          </button>
+        </div>
       </div>
 
       {jobsError && <p style={s.error}>{jobsError}</p>}
@@ -281,6 +325,7 @@ const s = {
 
   gridHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' },
   sectionTitle: { margin: '0 0 1rem', fontSize: '1rem', fontWeight: 600, color: '#374151' },
+  gridActions: { display: 'flex', alignItems: 'center', gap: '0.5rem' },
   refreshBtn: { padding: '0.375rem 0.75rem', background: '#fff', color: '#374151', border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', fontSize: '0.8125rem' },
 
   idTag: { color: '#6b7280', fontWeight: 400 },

@@ -187,20 +187,20 @@
 **Files:**
 - Modify: `frontend/src/components/BulkUploadJobsTab.jsx`
 
-- [ ] replace the static `PLACEMENT_DOOH` text with a `<select>` over `JOB_TYPES`, controlled by
+- [x] replace the static `PLACEMENT_DOOH` text with a `<select>` over `JOB_TYPES`, controlled by
       `jobType` (default `DEFAULT_JOB_TYPE`), with `disabled={uploading}`
-- [ ] on a type change, clear `uploadFile` and `uploadResult` and bump `fileInputKey`. Drive the file
+- [x] on a type change, clear `uploadFile` and `uploadResult` and bump `fileInputKey`. Drive the file
       input's `accept` and its row label from `UPLOAD_FILE_TYPES[jobType]`
-- [ ] build the multipart `body` with `createJobBody(jobType, publisherId)`. After a successful upload:
+- [x] build the multipart `body` with `createJobBody(jobType, publisherId)`. After a successful upload:
       - bump `fileInputKey`, so the input does not keep showing the uploaded file's name
       - reset `jobTypeFilter` to `''` and `jobsPage` to 1, so the new job is visible whatever the filter
         was
       - bump `refreshTick` as today
-- [ ] add the **Job Type** filter `<select>` (`JOB_TYPE_FILTER_OPTIONS`) next to **Refresh**. Build the
+- [x] add the **Job Type** filter `<select>` (`JOB_TYPE_FILTER_OPTIONS`) next to **Refresh**. Build the
       list URL with `jobsQuery` and add `jobTypeFilter` to the effect deps. In the select's `onChange`,
       set the filter and reset `jobsPage` to 1 together (one batched fetch, no reset effect)
-- [ ] style both selects inline, consistent with the form (no CSS files)
-- [ ] the component logic lives in the Task 2 helpers, which are already tested. Run `npm test` and
+- [x] style both selects inline, consistent with the form (no CSS files)
+- [x] the component logic lives in the Task 2 helpers, which are already tested. Run `npm test` and
       `npm run build`: both must pass before task 4
 
 ### Task 4: Verify acceptance criteria
