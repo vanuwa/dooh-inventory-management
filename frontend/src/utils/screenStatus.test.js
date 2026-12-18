@@ -16,8 +16,6 @@ import {
   MIN_CPM,
   AVG_WEEKLY_AUDIENCE_BOUNDS,
   MAX_PLAYER_NAME_LENGTH,
-  MULTIPLIER_SOURCE_TYPES,
-  VENDOR_MEASURED_SOURCE_TYPE_ID,
   MAX_MULTIPLIER_VENDOR_LENGTH,
   multiplierSourceTypeOptions,
   multiplierSourceTypeLabel,
@@ -25,14 +23,17 @@ import {
   multiplierVendorTooLong,
   DELETED_STATUS,
   saveRow,
+  createRow,
+  coerceTypes,
   screenFormErrors,
   validationMessage,
   SCREEN_CSV_COLUMNS,
 } from './screenStatus.js'
 
-// Modelled on a real PlacementDoohItem payload: the seven nullable plain Go strings arrive
-// as "" when upstream holds NULL, every nullable numeric arrives as null, and lat/lon/width
-// are genuine zeroes that must survive the filter.
+// Modelled on a real PlacementDoohItem payload: the nullable plain Go strings arrive as ""
+// when upstream holds NULL, every nullable numeric arrives as null, and lat/lon/width are
+// genuine zeroes that must survive the filter. The multiplier fields are in the shape a
+// never-typed screen reads back in: no type (null), no vendor and no type name ("").
 function fixtureScreen(overrides = {}) {
   return {
     id: 4711,
@@ -64,6 +65,9 @@ function fixtureScreen(overrides = {}) {
     cpm: null,
     currency_code: '',
     allowed_content: 'all',
+    multiplier_source_type_id: null,
+    multiplier_source_type_name: '',
+    multiplier_vendor: '',
     ...overrides,
   }
 }
@@ -538,19 +542,6 @@ describe('playerNameTooLong', () => {
   })
 })
 
-describe('MULTIPLIER_SOURCE_TYPES', () => {
-  it('holds the four rows of the upstream lookup table, and type 1 needs a vendor', () => {
-    expect(MULTIPLIER_SOURCE_TYPES).toEqual([
-      { id: 0, name: 'Unknown' },
-      { id: 1, name: 'Measurement Vendor Provided' },
-      { id: 2, name: 'Publisher Provided' },
-      { id: 3, name: 'Exchange Provided' },
-    ])
-    expect(VENDOR_MEASURED_SOURCE_TYPE_ID).toBe(1)
-    expect(MAX_MULTIPLIER_VENDOR_LENGTH).toBe(255)
-  })
-})
-
 describe('multiplierSourceTypeOptions', () => {
   const typeOptions = [
     { value: '0', label: 'Unknown' },
@@ -582,10 +573,6 @@ describe('multiplierSourceTypeLabel', () => {
   it('trusts the id over a stale stored name', () => {
     expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 2, multiplier_source_type_name: 'Unknown' }))
       .toBe('Publisher Provided')
-  })
-
-  it('falls back to the stored name for an id outside the table', () => {
-    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 9, multiplier_source_type_name: 'Other' })).toBe('Other')
   })
 
   it('is null when no type is set', () => {
@@ -658,7 +645,9 @@ describe('saveRow', () => {
       { ...stored, publisher_id: 99, placement_id: 98, placement_name: 'New', multiplier_source_type_name: 'Exchange Provided' },
       stored
     )
-    for (const key of NON_WRITTEN_KEYS) expect(row).not.toHaveProperty(key)
+    for (const key of ['publisher_id', 'placement_id', 'placement_name', 'multiplier_source_type_name']) {
+      expect(row).not.toHaveProperty(key)
+    }
   })
 
   it('sends a changed multiplier type and vendor', () => {
@@ -708,7 +697,7 @@ describe('saveRow', () => {
   it('drops a key that is blank now and was blank when stored', () => {
     const stored = fixtureScreen()
     const row = saveRow({ ...stored }, stored)
-    for (const key of ['device_id', 'zip', 'street', 'currency_code', 'cpm', 'height']) {
+    for (const key of ['device_id', 'zip', 'street', 'currency_code', 'cpm', 'height', 'multiplier_source_type_id', 'multiplier_vendor']) {
       expect(row).not.toHaveProperty(key)
     }
   })
@@ -737,6 +726,53 @@ describe('saveRow', () => {
     const before = [JSON.stringify(stored), JSON.stringify(updated)]
     saveRow(updated, stored)
     expect([JSON.stringify(stored), JSON.stringify(updated)]).toEqual(before)
+  })
+})
+
+describe('coerceTypes', () => {
+  it("parses the source type, '0' (Unknown) to 0 rather than null", () => {
+    expect(coerceTypes({ multiplier_source_type_id: '0' }).multiplier_source_type_id).toBe(0)
+    expect(coerceTypes({ multiplier_source_type_id: '3' }).multiplier_source_type_id).toBe(3)
+    expect(coerceTypes({ multiplier_source_type_id: 1 }).multiplier_source_type_id).toBe(1)
+  })
+
+  it('turns a blank, absent or unparsable number into null', () => {
+    expect(coerceTypes({ multiplier_source_type_id: '' }).multiplier_source_type_id).toBeNull()
+    expect(coerceTypes({}).multiplier_source_type_id).toBeNull()
+    expect(coerceTypes({ width: 'abc', lat: '' })).toMatchObject({ width: null, lat: null })
+  })
+
+  it('parses ints and floats from form strings, keeping zeroes, and leaves strings alone', () => {
+    expect(coerceTypes({ width: '0', lat: '0', cpm: '1.5', resolution_width: '1920.7', city: 'Amsterdam' }))
+      .toMatchObject({ width: 0, lat: 0, cpm: 1.5, resolution_width: 1920, city: 'Amsterdam' })
+  })
+
+  it('does not mutate its input', () => {
+    const vals = { multiplier_source_type_id: '2' }
+    coerceTypes(vals)
+    expect(vals.multiplier_source_type_id).toBe('2')
+  })
+})
+
+describe('createRow', () => {
+  it('sends an unset source type as null — upstream treats it as absent, so no default is stored', () => {
+    const row = createRow({ player_id: 'p-1', multiplier_source_type_id: '', multiplier_vendor: '' })
+    expect(row).toHaveProperty('multiplier_source_type_id', null)
+    expect(row).not.toHaveProperty('multiplier_vendor')
+    expect(createRow({ player_id: 'p-1' })).toHaveProperty('multiplier_source_type_id', null)
+  })
+
+  it('sends a picked source type as an integer, Unknown included', () => {
+    expect(createRow({ multiplier_source_type_id: '0' }).multiplier_source_type_id).toBe(0)
+    expect(createRow({ multiplier_source_type_id: '2', multiplier_vendor: 'vistarmedia.com' }))
+      .toMatchObject({ multiplier_source_type_id: 2, multiplier_vendor: 'vistarmedia.com' })
+  })
+
+  it('drops blank strings and keeps set ones', () => {
+    const row = createRow({ player_id: 'p-1', zip: '', player_name: null, city: 'Amsterdam' })
+    expect(row).not.toHaveProperty('zip')
+    expect(row).not.toHaveProperty('player_name')
+    expect(row.city).toBe('Amsterdam')
   })
 })
 
@@ -790,8 +826,20 @@ describe('screenFormErrors', () => {
       .toEqual({})
   })
 
-  it('does not require a vendor for another type', () => {
-    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: 2, multiplier_vendor: '' }, required)).toEqual({})
+  it('requires a vendor for type 1 when the form has no vendor key at all, as in the create form', () => {
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: '1', multiplier_vendor: undefined }, required))
+      .toEqual({ multiplier_vendor: true })
+    const noVendorKey = { ...valid(), multiplier_source_type_id: '1' }
+    delete noVendorKey.multiplier_vendor
+    expect(screenFormErrors(noVendorKey, required)).toEqual({ multiplier_vendor: true })
+    expect(screenFormErrors({ ...valid(), multiplier_source_type_id: '1', multiplier_vendor: null }, required))
+      .toEqual({ multiplier_vendor: true })
+  })
+
+  it('does not require a vendor for another type, Unknown, or no type at all', () => {
+    for (const type of [0, '0', '', null, undefined, 2, '3']) {
+      expect(screenFormErrors({ ...valid(), multiplier_source_type_id: type, multiplier_vendor: '' }, required)).toEqual({})
+    }
   })
 
   it('marks a vendor over the limit as range under any type', () => {

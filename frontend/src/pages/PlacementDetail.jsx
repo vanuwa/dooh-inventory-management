@@ -15,7 +15,7 @@ import { useDebounce } from '../hooks/useDebounce.js'
 import { formatApiError, labelBatchErrors } from '../utils/formatApiError.js'
 import { fmtStreet } from '../utils/format.js'
 import {
-  SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, SCREEN_CSV_COLUMNS, screensQuery, saveRow,
+  SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, SCREEN_CSV_COLUMNS, screensQuery, saveRow, createRow, coerceTypes,
   screenFormErrors, validationMessage, multiplierSourceTypeOptions, multiplierSourceTypeLabel, multiplierVendorRequired,
 } from '../utils/screenStatus.js'
 import {
@@ -106,23 +106,6 @@ const FORM_HIDDEN_FIELDS = new Set(['orientation', 'device_id', 'region'])
 function optionsFor(field, createMode) {
   if (field === 'status' && createMode) return CREATE_STATUS_OPTIONS
   return FIELD_OPTIONS[field]
-}
-
-function coerceTypes(vals) {
-  const intFields = ['publisher_id', 'placement_id', 'resolution_width', 'resolution_height', 'venue_type_id', 'width', 'height', 'min_duration', 'max_duration', 'multiplier_source_type_id']
-  const floatFields = ['lat', 'lon', 'avg_weekly_audience', 'cpm']
-  const out = { ...vals }
-  for (const f of intFields) {
-    if (out[f] === '' || out[f] == null) { out[f] = null; continue }
-    const n = parseInt(out[f], 10)
-    out[f] = isNaN(n) ? null : n
-  }
-  for (const f of floatFields) {
-    if (out[f] === '' || out[f] == null) { out[f] = null; continue }
-    const n = parseFloat(out[f])
-    out[f] = isNaN(n) ? null : n
-  }
-  return out
 }
 
 // Mirrors the upstream placement.dooh.delete.selector.limit (PlacementDoohsDto.MAX_ITEMS),
@@ -469,9 +452,8 @@ export default function PlacementDetail() {
     setValidationErrors({})
     setSaveLoading(true)
     setSaveError('')
-    const payload = coerceTypes(
-      Object.fromEntries(Object.entries(editValues).filter(([, v]) => v != null && v !== ''))
-    )
+    // which keys are sent, and how they are typed, is `createRow`'s call (utils/screenStatus.js)
+    const payload = createRow(editValues)
     try {
       const res = await apiFetch(
         `/publishers/${publisherId}/placements/${placementId}/dooh-settings`,

@@ -248,14 +248,14 @@ export function multiplierSourceTypeOptions(storedId) {
   return storedId == null || storedId === '' ? [{ value: '', label: '—' }, ...options] : options
 }
 
-// The display name of a screen's source type: the table's name for its id, falling back to the
-// stored `multiplier_source_type_name`; `null` when no type is set. The id is the source of truth,
-// so the view stays right even when it shows a submitted row whose name is stale.
+// The display name of a screen's source type: the table's name for its id; `null` when no type is
+// set. The id is the source of truth, so the view stays right even when it shows a submitted row
+// whose stored `multiplier_source_type_name` is stale. No other id can be stored (see above), so
+// there is no fallback.
 export function multiplierSourceTypeLabel(screen) {
   const id = screen?.multiplier_source_type_id
   if (id == null || id === '') return null
-  const type = MULTIPLIER_SOURCE_TYPES.find(t => String(t.id) === String(id))
-  return type?.name ?? screen?.multiplier_source_type_name ?? null
+  return MULTIPLIER_SOURCE_TYPES.find(t => String(t.id) === String(id))?.name ?? null
 }
 
 // Whether the form's type requires a vendor. Form values are strings from the select ('1') or
@@ -400,6 +400,36 @@ export function saveRow(updated, stored) {
       !NON_WRITTEN_KEYS.includes(k) && (!isEmptyValue(v) || !isEmptyValue(stored?.[k]))
     )
   )
+}
+
+// The form's values as the write bodies need them: the select and the inputs hand over strings,
+// so the int and float columns are parsed, and a blank or unparsable one becomes `null`. Parsed,
+// never `Number(x) || null`: `'0'` is Unknown for `multiplier_source_type_id` (and a real zero for
+// lat/lon/width), so it must become `0`, not `null`. Never mutates its input.
+const INT_FIELDS = ['publisher_id', 'placement_id', 'resolution_width', 'resolution_height', 'venue_type_id', 'width', 'height', 'min_duration', 'max_duration', 'multiplier_source_type_id']
+const FLOAT_FIELDS = ['lat', 'lon', 'avg_weekly_audience', 'cpm']
+
+export function coerceTypes(vals) {
+  const out = { ...vals }
+  for (const f of INT_FIELDS) {
+    if (out[f] === '' || out[f] == null) { out[f] = null; continue }
+    const n = parseInt(out[f], 10)
+    out[f] = isNaN(n) ? null : n
+  }
+  for (const f of FLOAT_FIELDS) {
+    if (out[f] === '' || out[f] == null) { out[f] = null; continue }
+    const n = parseFloat(out[f])
+    out[f] = isNaN(n) ? null : n
+  }
+  return out
+}
+
+// The row the create dialog's POST sends (one element of `dooh_settings`): the form values minus
+// every blank one, *then* coerced. The order matters: `coerceTypes` writes `null` back for every
+// absent int or float field, so an unset `multiplier_source_type_id` reaches the POST as `null`,
+// which upstream treats as absent and so stores no type (there is no default).
+export function createRow(values) {
+  return coerceTypes(Object.fromEntries(Object.entries(values).filter(([, v]) => v != null && v !== '')))
 }
 
 // The edit/create form's field errors: `true` for a missing required field, `'range'` for an

@@ -9,7 +9,7 @@
 
 ### Known limitations
 - A screen stored as **Measurement Vendor Provided** with no **Multiplier Vendor** cannot be saved until a vendor is entered or the source type is changed in the same form
-- A screen whose stored **Multiplier Vendor** is not a plain domain such as `vistarmedia.com` cannot be saved until the vendor is corrected or emptied in the same form. The form does not check this itself, so the SSP's error is shown after **Save**
+- A screen whose stored **Multiplier Vendor** is not a plain domain such as `vistarmedia.com` cannot be saved until the vendor is corrected in the same form, or emptied (for any source type other than **Measurement Vendor Provided**). The form does not check this itself, so the SSP's error is shown after **Save**
 
 ## 2026-12-15
 

@@ -103,19 +103,23 @@ type publisherPlacementsResponse struct {
 // every screen GET, and the soft delete and Save are full-replace PUTs built from those rows, so
 // a missing street field would silently wipe that column on every touched screen.
 //
-// SSP-1162 / 1202 / 1213 / 1161 added six more fields, carried here for two different reasons:
+// SSP-1162 / 1202 / 1213 / 1161 added six more fields, carried here for three different reasons:
 //   - player_name (SSP-1213) and state_code (SSP-1202) are nullable strings like the group
 //     above, so a NULL or absent key arrives as "". player_name is full-replace — a PUT
 //     without it clears it — and state_code is required on every POST and PUT, so dropping
 //     either here breaks Save and the soft delete: the first would silently wipe the name on
 //     every touched screen, the second fails the whole batch on state.code.required.
+//   - multiplier_source_type_id / multiplier_vendor seed the editable form fields, and the edit
+//     Save writes them back. Dropping the vendor here would make every stored type-1 screen look
+//     vendor-less and block its Save as "vendor required". Like the plain strings above, a NULL
+//     vendor arrives as ""; saveRow's blank rule keeps that empty string from being written back. The
+//     soft delete leaves the pair out (upstream keeps it when omitted), because echoing a stored
+//     "type 1, no vendor" row back would fail the whole batch on
+//     placement.dooh.multiplier.vendor.required. multiplier_source_type_id is a pointer for the
+//     same reason as the numeric group above.
 //   - placement_name and multiplier_source_type_name are read-only and carried for display
 //     only; the frontend leaves them out of every write body (NON_WRITTEN_KEYS in
-//     utils/screenStatus.js). multiplier_source_type_id / multiplier_vendor are written by the
-//     edit Save, and left out of the soft delete only (upstream keeps them when omitted),
-//     because echoing a stored "type 1, no vendor" row back would fail the whole batch on
-//     placement.dooh.multiplier.vendor.required.
-//     multiplier_source_type_id is a pointer for the same reason as the numeric group above.
+//     utils/screenStatus.js).
 //
 // Changing the int64 ids or the nullable strings (new ones included) to pointers would break both
 // compensations at once.

@@ -102,8 +102,8 @@
   re-sends the stored vendor, and upstream domain-checks a non-blank vendor on every write, so a screen whose
   stored vendor is not a bare domain (a pre-SSP-1161 value, or a TLD newer than upstream's frozen list) fails an
   unrelated edit with `placement.dooh.multiplier.vendor.invalid`. It surfaces only after the PUT, since the form
-  has no domain check; the fix is in the same dialog (correct or empty the vendor). No code is added for it; it
-  is documented as a known limitation.
+  has no domain check; the fix is in the same dialog (correct the vendor, or empty it under any type other than `1`). No code is
+  added for it; it is documented as a known limitation and in `docs/backlog/`.
 - **Soft delete unchanged:** `softDeleteBody` still leaves the pair out. Echoing a type-1-no-vendor row there
   would fail the whole all-or-nothing batch, and a delete never needs to change the multiplier.
 - **Splitting the key lists:** `NON_WRITTEN_KEYS` keeps its literal meaning, "never written by any body", and
@@ -123,9 +123,9 @@
   - `MAX_MULTIPLIER_VENDOR_LENGTH = 255`.
   - `multiplierSourceTypeOptions(storedId)` returns `{ value, label }[]` with string values `'0'`-`'3'`, led by
     `{ value: '', label: '—' }` only when `storedId` is `null`, `undefined` or `''`.
-  - `multiplierSourceTypeLabel(screen)` returns the table name for the screen's id, falling back to the
-    stored `multiplier_source_type_name` (no bare-id fallback: upstream validates ids against the lookup table,
-    so an id outside 0-3 cannot be stored). It returns `null` when no type is set, and
+  - `multiplierSourceTypeLabel(screen)` returns the table name for the screen's id, with no fallback (upstream
+    validates ids against the lookup table, so an id outside 0-3 cannot be stored; a fallback to the stored
+    `multiplier_source_type_name` was dropped in review as dead code). It returns `null` when no type is set, and
     the renderer shows `—` for that. The id is the source of truth, so the view stays right even when the
     post-Save re-read fails and the submitted row (with its stale name) is what is shown.
   - `multiplierVendorRequired(values)` is true when the form's type is `1`. Form values are strings from the
@@ -146,6 +146,9 @@
     `['Multiplier Source Type', 'multiplier_source_type_id', true, 'number', false, 'multiplierSourceType']`
     and `['Multiplier Vendor', 'multiplier_vendor', true, 'text', false, 'multiplierVendor']`.
   - `coerceTypes`: add `multiplier_source_type_id` to `intFields`. `'0'` parses to `0` and `''` to `null`.
+    (Review follow-up: `coerceTypes` moved into `utils/screenStatus.js`, exported and tested, together with
+    a new `createRow(values)` — `handleCreate`'s drop-blanks-then-coerce body — so the "no default" and
+    `'0'`→`0` criteria are covered by vitest rather than a code read.)
   - The renderer gets a dedicated `field === 'multiplier_source_type_id'` select branch that renders
     `multiplierSourceTypeOptions(createMode ? null : selectedScreen?.multiplier_source_type_id)`. Its
     `onChange` also clears the `multiplier_vendor` error, since moving off type 1 removes that requirement.
@@ -253,3 +256,8 @@
 - Open a screen stored as type `1` with no vendor, if acceptance has one: Save is blocked until a vendor is
   entered or the type is changed.
 - Soft-delete a type-`1` screen: the batch still succeeds, and restoring the screen keeps its multiplier.
+- Edit a screen that never had a type and pick one: the `—` option stays offered until Save (the options follow
+  the *stored* id, not the picked one). After the re-read the screen has a type, and editing it again offers no
+  `—`.
+- Pick type `1` with the vendor empty and Save, so the vendor is marked red; then move to type `2`: the vendor's
+  red mark clears with the asterisk.
