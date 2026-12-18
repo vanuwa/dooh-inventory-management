@@ -212,6 +212,64 @@ export function playerNameTooLong(screen) {
   return String(screen?.player_name ?? '').trim().length > MAX_PLAYER_NAME_LENGTH
 }
 
+// The four rows of upstream's `dooh_multiplier_source_type` lookup table (SSP-1161), which are the
+// AdCOM 1.0 "DOOH Multiplier Measurement Source Types" enumeration (OpenRTB 2.6
+// `imp.qty.sourcetype`). Upstream has no lookup endpoint for them and the enumeration does not
+// change, so they are a constant here rather than a fetch; an id outside the table fails with
+// `placement.dooh.multiplier.source.type.invalid`, so no other id can be stored.
+//
+// `multiplier_source_type_id` has **no default**: a write that does not carry it (or carries `null`)
+// stores none on create and keeps the stored value on update. That last rule also means a stored
+// type can be changed but **never cleared**, which is why `multiplierSourceTypeOptions` offers a
+// blank only while nothing is stored.
+export const MULTIPLIER_SOURCE_TYPES = [
+  { id: 0, name: 'Unknown' },
+  { id: 1, name: 'Measurement Vendor Provided' },
+  { id: 2, name: 'Publisher Provided' },
+  { id: 3, name: 'Exchange Provided' },
+]
+
+// The type whose item must carry a non-blank `multiplier_vendor` in the same write
+// (`placement.dooh.multiplier.vendor.required`).
+export const VENDOR_MEASURED_SOURCE_TYPE_ID = 1
+
+// `multiplier_vendor` may be at most 255 characters counted on the *raw* value: `@Size` on
+// `PlacementDoohDto.multiplierVendor`, then `vendor.length() > 255` in
+// `PlacementDoohValidatorImpl.validateMultiplierVendor`; only the bare-domain check trims. So
+// unlike `playerNameTooLong` this check does not trim.
+export const MAX_MULTIPLIER_VENDOR_LENGTH = 255
+
+// The source-type select's `{ value, label }` options, values as strings ('0'-'3'). A blank `—`
+// option leads only when the *stored* id is blank (the create form, or a screen that never had a
+// type); once a type is stored upstream cannot clear it, so a blank would look like a clear while
+// actually keeping the type. Stored `0` (Unknown) is a set type.
+export function multiplierSourceTypeOptions(storedId) {
+  const options = MULTIPLIER_SOURCE_TYPES.map(({ id, name }) => ({ value: String(id), label: name }))
+  return storedId == null || storedId === '' ? [{ value: '', label: '—' }, ...options] : options
+}
+
+// The display name of a screen's source type: the table's name for its id, falling back to the
+// stored `multiplier_source_type_name`; `null` when no type is set. The id is the source of truth,
+// so the view stays right even when it shows a submitted row whose name is stale.
+export function multiplierSourceTypeLabel(screen) {
+  const id = screen?.multiplier_source_type_id
+  if (id == null || id === '') return null
+  const type = MULTIPLIER_SOURCE_TYPES.find(t => String(t.id) === String(id))
+  return type?.name ?? screen?.multiplier_source_type_name ?? null
+}
+
+// Whether the form's type requires a vendor. Form values are strings from the select ('1') or
+// numbers from a stored row (1), hence the string compare — never `Number(v)`, which would turn a
+// blank ('' → 0) into Unknown.
+export function multiplierVendorRequired(values) {
+  return String(values?.multiplier_source_type_id ?? '') === String(VENDOR_MEASURED_SOURCE_TYPE_ID)
+}
+
+// Untrimmed, like `player_id` / `street` in `outOfRangeFields`; inclusive at the limit.
+export function multiplierVendorTooLong(values) {
+  return String(values?.multiplier_vendor ?? '').length > MAX_MULTIPLIER_VENDOR_LENGTH
+}
+
 // Splits a selection into the rows the soft delete can carry and the rows it cannot. A row in
 // `blocked` has to be unticked (or repaired through the edit dialog); the permanent delete is not
 // an escape hatch for it, because that purges the whole ticked selection rather than the blocked

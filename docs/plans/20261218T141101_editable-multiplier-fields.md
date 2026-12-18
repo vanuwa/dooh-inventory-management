@@ -172,12 +172,12 @@
 - Modify: `frontend/src/utils/screenStatus.js`
 - Modify: `frontend/src/utils/screenStatus.test.js`
 
-- [ ] add `MULTIPLIER_SOURCE_TYPES`, `VENDOR_MEASURED_SOURCE_TYPE_ID` and `MAX_MULTIPLIER_VENDOR_LENGTH`, with a comment naming upstream's lookup table, the AdCOM enumeration and the no-default / no-clear rules
-- [ ] add `multiplierSourceTypeOptions(storedId)` (blank option only for a blank stored id; `0` counts as set)
-- [ ] add `multiplierSourceTypeLabel(screen)` (table name by id, then the stored name; `null` when unset)
-- [ ] add `multiplierVendorRequired(values)` (string compare, so `''` is not Unknown and `'1'` / `1` both match) and `multiplierVendorTooLong(values)` (untrimmed, inclusive at 255)
-- [ ] write tests: options with a stored `null` / `undefined` / `''` (blank first) and with stored `0` / `2` (no blank); labels for each id, a stale name with a newer id, an unset type; vendor-required for `1`, `'1'`, `0`, `'0'`, `''`, `null`, `2`; vendor length at 255 (not too long), 256 (too long), and 255 characters plus one surrounding space (too long — upstream counts untrimmed); `null` / absent is not too long
-- [ ] run `cd frontend && npm test` - must pass before task 2
+- [x] add `MULTIPLIER_SOURCE_TYPES`, `VENDOR_MEASURED_SOURCE_TYPE_ID` and `MAX_MULTIPLIER_VENDOR_LENGTH`, with a comment naming upstream's lookup table, the AdCOM enumeration and the no-default / no-clear rules
+- [x] add `multiplierSourceTypeOptions(storedId)` (blank option only for a blank stored id; `0` counts as set)
+- [x] add `multiplierSourceTypeLabel(screen)` (table name by id, then the stored name; `null` when unset)
+- [x] add `multiplierVendorRequired(values)` (string compare, so `''` is not Unknown and `'1'` / `1` both match) and `multiplierVendorTooLong(values)` (untrimmed, inclusive at 255)
+- [x] write tests: options with a stored `null` / `undefined` / `''` (blank first) and with stored `0` / `2` (no blank); labels for each id, a stale name with a newer id, an unset type; vendor-required for `1`, `'1'`, `0`, `'0'`, `''`, `null`, `2`; vendor length at 255 (not too long), 256 (too long), and 255 characters plus one surrounding space (too long — upstream counts untrimmed); `null` / absent is not too long
+- [x] run `cd frontend && npm test` - must pass before task 2
 
 ### Task 2: Let Save write the multiplier pair; keep it out of the soft delete
 

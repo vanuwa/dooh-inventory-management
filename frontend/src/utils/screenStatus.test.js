@@ -16,6 +16,13 @@ import {
   MIN_CPM,
   AVG_WEEKLY_AUDIENCE_BOUNDS,
   MAX_PLAYER_NAME_LENGTH,
+  MULTIPLIER_SOURCE_TYPES,
+  VENDOR_MEASURED_SOURCE_TYPE_ID,
+  MAX_MULTIPLIER_VENDOR_LENGTH,
+  multiplierSourceTypeOptions,
+  multiplierSourceTypeLabel,
+  multiplierVendorRequired,
+  multiplierVendorTooLong,
   DELETED_STATUS,
   saveRow,
   screenFormErrors,
@@ -528,6 +535,99 @@ describe('playerNameTooLong', () => {
     expect(playerNameTooLong({})).toBe(false)
     expect(playerNameTooLong(undefined)).toBe(false)
     expect(playerNameTooLong({ player_name: '   ' })).toBe(false)
+  })
+})
+
+describe('MULTIPLIER_SOURCE_TYPES', () => {
+  it('holds the four rows of the upstream lookup table, and type 1 needs a vendor', () => {
+    expect(MULTIPLIER_SOURCE_TYPES).toEqual([
+      { id: 0, name: 'Unknown' },
+      { id: 1, name: 'Measurement Vendor Provided' },
+      { id: 2, name: 'Publisher Provided' },
+      { id: 3, name: 'Exchange Provided' },
+    ])
+    expect(VENDOR_MEASURED_SOURCE_TYPE_ID).toBe(1)
+    expect(MAX_MULTIPLIER_VENDOR_LENGTH).toBe(255)
+  })
+})
+
+describe('multiplierSourceTypeOptions', () => {
+  const typeOptions = [
+    { value: '0', label: 'Unknown' },
+    { value: '1', label: 'Measurement Vendor Provided' },
+    { value: '2', label: 'Publisher Provided' },
+    { value: '3', label: 'Exchange Provided' },
+  ]
+
+  it('leads with a blank option while nothing is stored — no default', () => {
+    for (const stored of [null, undefined, '']) {
+      expect(multiplierSourceTypeOptions(stored)).toEqual([{ value: '', label: '—' }, ...typeOptions])
+    }
+  })
+
+  it('offers no blank once a type is stored, Unknown (0) included — upstream cannot clear it', () => {
+    expect(multiplierSourceTypeOptions(0)).toEqual(typeOptions)
+    expect(multiplierSourceTypeOptions(2)).toEqual(typeOptions)
+  })
+})
+
+describe('multiplierSourceTypeLabel', () => {
+  it('names each type by its id', () => {
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 0 })).toBe('Unknown')
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 1 })).toBe('Measurement Vendor Provided')
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 2 })).toBe('Publisher Provided')
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: '3' })).toBe('Exchange Provided')
+  })
+
+  it('trusts the id over a stale stored name', () => {
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 2, multiplier_source_type_name: 'Unknown' }))
+      .toBe('Publisher Provided')
+  })
+
+  it('falls back to the stored name for an id outside the table', () => {
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: 9, multiplier_source_type_name: 'Other' })).toBe('Other')
+  })
+
+  it('is null when no type is set', () => {
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: null, multiplier_source_type_name: '' })).toBeNull()
+    expect(multiplierSourceTypeLabel({ multiplier_source_type_id: '' })).toBeNull()
+    expect(multiplierSourceTypeLabel({})).toBeNull()
+    expect(multiplierSourceTypeLabel(undefined)).toBeNull()
+  })
+})
+
+describe('multiplierVendorRequired', () => {
+  it('is true for type 1, whether a stored number or a select string', () => {
+    expect(multiplierVendorRequired({ multiplier_source_type_id: 1 })).toBe(true)
+    expect(multiplierVendorRequired({ multiplier_source_type_id: '1' })).toBe(true)
+  })
+
+  it('is false for every other type and for a blank — a blank is not Unknown', () => {
+    for (const id of [0, '0', '', null, 2]) {
+      expect(multiplierVendorRequired({ multiplier_source_type_id: id })).toBe(false)
+    }
+    expect(multiplierVendorRequired({})).toBe(false)
+  })
+})
+
+// Upstream's @Size counts the raw value, so — unlike playerNameTooLong — no trimming.
+describe('multiplierVendorTooLong', () => {
+  it('accepts exactly 255 characters', () => {
+    expect(multiplierVendorTooLong({ multiplier_vendor: 'v'.repeat(255) })).toBe(false)
+  })
+
+  it('flags 256 characters', () => {
+    expect(multiplierVendorTooLong({ multiplier_vendor: 'v'.repeat(256) })).toBe(true)
+  })
+
+  it('counts surrounding whitespace — 255 characters plus one space is too long', () => {
+    expect(multiplierVendorTooLong({ multiplier_vendor: ` ${'v'.repeat(255)}` })).toBe(true)
+  })
+
+  it('accepts a null or absent vendor', () => {
+    expect(multiplierVendorTooLong({ multiplier_vendor: null })).toBe(false)
+    expect(multiplierVendorTooLong({})).toBe(false)
+    expect(multiplierVendorTooLong(undefined)).toBe(false)
   })
 })
 
