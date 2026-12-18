@@ -218,12 +218,12 @@
 
 ### Task 5: Verify acceptance criteria
 *Only checks the unit tests, the build and a code read can confirm; the browser checks are under Post-Completion.*
-- [ ] no default: `multiplierSourceTypeOptions(null)` leads with the blank option, and in `handleCreate` an unset type reaches the POST as `null` (`coerceTypes`), which upstream treats as absent — confirm by reading the code path; no code is added to strip the key
-- [ ] each of `0`-`3` is offered and `coerceTypes` turns `'0'`-`'3'` into integers (`'0'` into `0`, not `null`)
-- [ ] type `1` without a vendor is a `screenFormErrors` error, and type `1` with a vendor passes (Task 3 tests)
-- [ ] a stored type gets no blank option; `saveRow` sends a cleared vendor as `''` (Tasks 1-2 tests)
-- [ ] soft delete bodies still carry neither multiplier key (existing test plus the Task 2 tests)
-- [ ] run the full suites: `cd frontend && npm test && npm run build` and `cd backend && go test ./...`
+- [x] no default: `multiplierSourceTypeOptions(null)` leads with the blank option, and in `handleCreate` an unset type reaches the POST as `null` (`coerceTypes`), which upstream treats as absent — confirm by reading the code path; no code is added to strip the key
+- [x] each of `0`-`3` is offered and `coerceTypes` turns `'0'`-`'3'` into integers (`'0'` into `0`, not `null`)
+- [x] type `1` without a vendor is a `screenFormErrors` error, and type `1` with a vendor passes (Task 3 tests)
+- [x] a stored type gets no blank option; `saveRow` sends a cleared vendor as `''` (Tasks 1-2 tests)
+- [x] soft delete bodies still carry neither multiplier key (existing test plus the Task 2 tests)
+- [x] run the full suites: `cd frontend && npm test && npm run build` and `cd backend && go test ./...`
 
 ### Task 6: [Final] Update documentation
 - [ ] `AGENTS.md`, Screens selection-mode bullet: reword, not just recount — "plus four keys that are lossless to omit" and the sentence on "the multiplier pair, which is kept" become: `NON_WRITTEN_KEYS` is `PATH_OWNED_KEYS` plus the two read-only names; the multiplier pair is dropped by `softDeleteBody` only (why: a type-1-no-vendor row would fail the batch); the single-screen Save writes the pair. Add a short paragraph on the editable type/vendor rules: no default (an unset type is sent as `null`), no clearing, vendor required for type 1, vendor at most 255 characters counted untrimmed, a type-1-no-vendor row blocked from Save until fixed, and a stored vendor that is not a bare domain failing any Save until corrected
