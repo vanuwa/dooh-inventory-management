@@ -210,11 +210,11 @@
 **Files:**
 - Modify: `frontend/src/pages/PlacementDetail.jsx`
 
-- [ ] change the two `SCREEN_FIELDS` rows to editable `multiplier_source_type_id` / `multiplier_vendor` with help keys, and add the two `FIELD_HELP` entries
-- [ ] add `multiplier_source_type_id` to `coerceTypes`' `intFields`
-- [ ] add the dedicated source-type `<select>` branch (options from `multiplierSourceTypeOptions` against the stored id, `—` blank only when unset; `onChange` clears both the type's and the vendor's errors — this also clears a vendor `'range'` error that still applies, which is harmless because Save re-validates, so no extra code to tell the two apart)
-- [ ] show `multiplierSourceTypeLabel(displaySource)` in the read-only view, and the vendor asterisk while `multiplierVendorRequired(editValues)`
-- [ ] the helpers this task uses are already covered by Tasks 1-3, and the component has no test harness. Run `cd frontend && npm test && npm run build` to confirm the import wiring compiles - must pass before task 5
+- [x] change the two `SCREEN_FIELDS` rows to editable `multiplier_source_type_id` / `multiplier_vendor` with help keys, and add the two `FIELD_HELP` entries
+- [x] add `multiplier_source_type_id` to `coerceTypes`' `intFields`
+- [x] add the dedicated source-type `<select>` branch (options from `multiplierSourceTypeOptions` against the stored id, `—` blank only when unset; `onChange` clears both the type's and the vendor's errors — this also clears a vendor `'range'` error that still applies, which is harmless because Save re-validates, so no extra code to tell the two apart)
+- [x] show `multiplierSourceTypeLabel(displaySource)` in the read-only view, and the vendor asterisk while `multiplierVendorRequired(editValues)`
+- [x] the helpers this task uses are already covered by Tasks 1-3, and the component has no test harness. Run `cd frontend && npm test && npm run build` to confirm the import wiring compiles - must pass before task 5
 
 ### Task 5: Verify acceptance criteria
 *Only checks the unit tests, the build and a code read can confirm; the browser checks are under Post-Completion.*

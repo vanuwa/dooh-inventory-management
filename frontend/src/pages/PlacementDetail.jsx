@@ -16,7 +16,7 @@ import { formatApiError, labelBatchErrors } from '../utils/formatApiError.js'
 import { fmtStreet } from '../utils/format.js'
 import {
   SCREEN_STATUS_OPTIONS, DEFAULT_SCREEN_STATUS_FILTER, DELETED_STATUS, SCREEN_CSV_COLUMNS, screensQuery, saveRow,
-  screenFormErrors, validationMessage,
+  screenFormErrors, validationMessage, multiplierSourceTypeOptions, multiplierSourceTypeLabel, multiplierVendorRequired,
 } from '../utils/screenStatus.js'
 import {
   canonicalCountryCode, canonicalStateCode, countrySelectOptions, stateSelectOptions, stateCodeAfterCountryChange, statesPath,
@@ -55,8 +55,8 @@ const SCREEN_FIELDS = [
   ['CPM',                    'cpm',                         true,  'number', true,  'pricePair'],
   ['Currency Code',          'currency_code',               true,  'text',   true,  'pricePair'],
   ['Allowed Content',        'allowed_content',             true,  'text',   true],
-  ['Multiplier Source Type', 'multiplier_source_type_name', false, undefined, false],
-  ['Multiplier Vendor',      'multiplier_vendor',           false, undefined, false],
+  ['Multiplier Source Type', 'multiplier_source_type_id',   true,  'number', false, 'multiplierSourceType'],
+  ['Multiplier Vendor',      'multiplier_vendor',           true,  'text',   false, 'multiplierVendor'],
 ]
 
 const REQUIRED_FIELDS = new Set(
@@ -79,6 +79,12 @@ const FIELD_HELP = {
   // form always sends an explicit price rather than relying on that default
   pricePair: {
     text: 'Floor price per thousand impressions and its ISO 4217 currency code (e.g. USD, EUR). New screens start at 1 USD.',
+  },
+  multiplierSourceType: {
+    text: 'Who measured the screen\'s impression multiplier (OpenRTB 2.6 imp.qty.sourcetype). There is no default, and once set it can be changed but not cleared. Measurement Vendor Provided needs a Multiplier Vendor.',
+  },
+  multiplierVendor: {
+    text: 'The measurement vendor\'s top-level business domain, for example vistarmedia.com, with no scheme or path. Required for Measurement Vendor Provided. Emptying it removes the stored vendor.',
   },
 }
 
@@ -103,7 +109,7 @@ function optionsFor(field, createMode) {
 }
 
 function coerceTypes(vals) {
-  const intFields = ['publisher_id', 'placement_id', 'resolution_width', 'resolution_height', 'venue_type_id', 'width', 'height', 'min_duration', 'max_duration']
+  const intFields = ['publisher_id', 'placement_id', 'resolution_width', 'resolution_height', 'venue_type_id', 'width', 'height', 'min_duration', 'max_duration', 'multiplier_source_type_id']
   const floatFields = ['lat', 'lon', 'avg_weekly_audience', 'cpm']
   const out = { ...vals }
   for (const f of intFields) {
@@ -830,7 +836,7 @@ export default function PlacementDetail() {
                         <tr key={field} style={s.modalRow}>
                           <td style={s.modalLabel}>
                             {label}
-                            {required && isFormActive && <span style={{ color: '#e53e3e', marginLeft: 2 }}>*</span>}
+                            {(required || (field === 'multiplier_vendor' && multiplierVendorRequired(editValues))) && isFormActive && <span style={{ color: '#e53e3e', marginLeft: 2 }}>*</span>}
                             {helpKey && (
                               <span style={{ position: 'relative', display: 'inline-block', marginLeft: 4 }}>
                                 <button
@@ -868,6 +874,20 @@ export default function PlacementDetail() {
                                       }}
                                       style={validationErrors[field] ? s_editInputError : s.editInput}
                                     />
+                                : field === 'multiplier_source_type_id'
+                                  ? <select
+                                      value={editValues[field] ?? ''}
+                                      onChange={e => {
+                                        setEditValues(prev => ({ ...prev, [field]: e.target.value }))
+                                        // moving off Measurement Vendor Provided drops the vendor requirement
+                                        clearFieldErrors(field, 'multiplier_vendor')
+                                      }}
+                                      style={validationErrors[field] ? s_editInputError : s.editInput}
+                                    >
+                                      {multiplierSourceTypeOptions(createMode ? null : selectedScreen?.multiplier_source_type_id).map(opt => (
+                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                      ))}
+                                    </select>
                                 : FIELD_OPTIONS[field]
                                   ? <select
                                       value={editValues[field] ?? ''}
@@ -892,7 +912,9 @@ export default function PlacementDetail() {
                                       step={inputType === 'number' ? 'any' : undefined}
                                     />
                                 )
-                              : (displaySource?.[field] != null && displaySource?.[field] !== '' ? String(displaySource[field]) : '—')
+                              : field === 'multiplier_source_type_id'
+                                ? (multiplierSourceTypeLabel(displaySource) ?? '—')
+                                : (displaySource?.[field] != null && displaySource?.[field] !== '' ? String(displaySource[field]) : '—')
                             }
                           </td>
                         </tr>
