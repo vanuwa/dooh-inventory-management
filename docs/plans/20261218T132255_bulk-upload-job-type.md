@@ -204,15 +204,15 @@
       `npm run build`: both must pass before task 4
 
 ### Task 4: Verify acceptance criteria
-- [ ] Job Type select offers exactly `PLACEMENT_DOOH` and `DOOH_MULTIPLIER`, defaults to `PLACEMENT_DOOH`,
+- [x] Job Type select offers exactly `PLACEMENT_DOOH` and `DOOH_MULTIPLIER`, defaults to `PLACEMENT_DOOH`,
       and the upload sends the selected type
-- [ ] the grid lists both types under **All job types**, and only one type under each type filter
-- [ ] switching the job type clears a chosen file; `.csv` is offered only for `DOOH_MULTIPLIER`
-- [ ] the Job Type select is disabled during an upload, and a successful upload resets the grid filter to
+- [x] the grid lists both types under **All job types**, and only one type under each type filter
+- [x] switching the job type clears a chosen file; `.csv` is offered only for `DOOH_MULTIPLIER`
+- [x] the Job Type select is disabled during an upload, and a successful upload resets the grid filter to
       **All job types**
-- [ ] run the full suites: `cd backend && go test ./... && go build ./...` and
+- [x] run the full suites: `cd backend && go test ./... && go build ./...` and
       `cd frontend && npm test && npm run build`
-- [ ] the project has no e2e tests; do the manual checks in Post-Completion
+- [x] the project has no e2e tests; do the manual checks in Post-Completion (skipped - not automatable; needs a live upstream and real files, left in Post-Completion)
 
 ### Task 5: [Final] Update documentation
 - [ ] `AGENTS.md`:
