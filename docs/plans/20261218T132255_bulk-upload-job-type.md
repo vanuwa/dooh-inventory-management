@@ -171,16 +171,16 @@
 - Create: `frontend/src/utils/bulkUploadJobs.js`
 - Create: `frontend/src/utils/bulkUploadJobs.test.js`
 
-- [ ] create the module with `JOB_TYPES`, `DEFAULT_JOB_TYPE`, `JOB_TYPE_FILTER_OPTIONS`,
+- [x] create the module with `JOB_TYPES`, `DEFAULT_JOB_TYPE`, `JOB_TYPE_FILTER_OPTIONS`,
       `UPLOAD_FILE_TYPES`, `jobsQuery` and `createJobBody`, as in Technical Details
-- [ ] write tests: the default is `PLACEMENT_DOOH`; the filter options start with **All** (`''`) followed
+- [x] write tests: the default is `PLACEMENT_DOOH`; the filter options start with **All** (`''`) followed
       by exactly the two types
-- [ ] write tests: `UPLOAD_FILE_TYPES` has an entry for every value in `JOB_TYPES`. `PLACEMENT_DOOH`
+- [x] write tests: `UPLOAD_FILE_TYPES` has an entry for every value in `JOB_TYPES`. `PLACEMENT_DOOH`
       accepts and labels xlsx only; `DOOH_MULTIPLIER` accepts and labels xlsx + csv
-- [ ] write tests: `jobsQuery` omits `jobType` for `''`, `null` and whitespace. It sends a padded value
+- [x] write tests: `jobsQuery` omits `jobType` for `''`, `null` and whitespace. It sends a padded value
       trimmed (`' DOOH_MULTIPLIER '` becomes `&jobType=DOOH_MULTIPLIER`) and encodes the value.
       `createJobBody` carries the chosen type and a numeric `owner_object_id`
-- [ ] run `cd frontend && npm test`: must pass before task 3
+- [x] run `cd frontend && npm test`: must pass before task 3
 
 ### Task 3: Wire the Job Type select and the grid filter into `BulkUploadJobsTab`
 
