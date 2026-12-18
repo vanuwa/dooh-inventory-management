@@ -40,8 +40,9 @@
     the node environment, so component logic is untestable), as `screenStatus.js` does with
     `SCREEN_STATUS_OPTIONS` / `screensQuery`.
   - A filter that sends **no** parameter for "All" (the `if (status)` guard in `screensQuery`).
-  - Proxy-side allowlist validation that answers 400 before calling upstream, as `dooh_metadata.go`
-    does for `publisherId`.
+  - A select-driven read filter forwarded as-is, as `publishers.go` does for the Screens `status`
+    filter. (Review revisit: the plan first cited `dooh_metadata.go`'s `publisherId` check for a
+    proxy-side allowlist, but that is an integer type check, not a duplicated enum.)
   - Our own query names are camelCase (`publisherId`); the proxy translates them to upstream's names.
 
 ## Development Approach
@@ -78,10 +79,11 @@
 ## Solution Overview
 - **Proxy:** `ListJobs` reads our optional `jobType` query parameter.
   - Blank or absent: no type parameter goes upstream, so the list holds every type, as today.
-  - `PLACEMENT_DOOH` or `DOOH_MULTIPLIER`: forwarded as `job-type=<value>`.
-  - Anything else: `400 invalid jobType` without calling upstream. This narrows upstream, which would
-    accept every `BulkUploadJobType` in any case and answer its own 400 for the rest, to the two types
-    the UI offers, and fails without a round trip.
+  - Any non-empty value: forwarded as-is as `job-type=<value>`. Upstream upper-cases it, accepts every
+    `BulkUploadJobType` and answers its own 400 for the rest, which the proxy passes through. (Review
+    revisit: the plan first kept a proxy allowlist of the two UI types answering `400 invalid jobType`;
+    it was dropped because **All** already returns every type, so it guarded nothing, and it made
+    adding a type a Go + JS change.)
   - The dead `job_type` parameter is removed.
   - `CreateJob` is unchanged: upstream validates `job_type` in the multipart body itself.
 - **Frontend helper module** `src/utils/bulkUploadJobs.js` owns every job-type decision, so all of them
@@ -113,13 +115,16 @@
 ## Technical Details
 - **Proxy query contract:** `GET /api/publishers/{publisherId}/bulk-upload-jobs?page&limit&jobType`
   - Empty means absent. (Review revisit: the value is not trimmed, since it only ever comes from a
-    fixed select; a padded value is a 400.)
-  - The allowlist is case-sensitive, uppercase only, matching what the UI sends. Upstream would accept
-    lowercase, but nothing of ours sends it.
+    fixed select; a padded value goes upstream verbatim and is upstream's 400.)
+  - No proxy allowlist (review revisit): the value goes upstream verbatim and upstream's 400 for an
+    unknown type stands.
   - Upstream receives `sort=-id&offset=..&limit=..[&job-type=..]`.
 - **`frontend/src/utils/bulkUploadJobs.js`** (names indicative):
   - `JOB_TYPES = ['PLACEMENT_DOOH', 'DOOH_MULTIPLIER']`, `DEFAULT_JOB_TYPE = 'PLACEMENT_DOOH'`
+    (review revisit: `JOB_TYPES` is `Object.keys(UPLOAD_FILE_TYPES)`, so the two cannot drift)
   - `JOB_TYPE_FILTER_OPTIONS = [{ value: '', label: 'All job types' }, ...JOB_TYPES as {value, label}]`
+    (review revisit: `''` is the exported `ALL_JOB_TYPES_FILTER`, also the component's default and
+    post-upload reset)
   - `UPLOAD_FILE_TYPES`, one `{ accept, label }` entry per job type:
     - `PLACEMENT_DOOH`:
       - `accept`: `'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'` (today's

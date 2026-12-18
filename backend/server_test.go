@@ -4245,18 +4245,18 @@ func TestBulkUploadJobs_JobTypeFilter(t *testing.T) {
 	}
 }
 
-// TestBulkUploadJobs_InvalidJobTypeIs400 covers the allowlist: anything but the two DOOH types
-// the UI offers is refused before upstream is called. It is narrower than upstream, which
-// upper-cases the value and accepts every BulkUploadJobType (so DSP_BUYER and dooh_multiplier
-// would pass there), and it is not trimmed.
-func TestBulkUploadJobs_InvalidJobTypeIs400(t *testing.T) {
-	for _, jobType := range []string{"DSP_BUYER", "foo", "dooh_multiplier", " DOOH_MULTIPLIER "} {
+// TestBulkUploadJobs_UnknownJobTypeIsUpstreams400 covers a jobType outside the two the UI
+// offers: the proxy keeps no allowlist of its own (like the Screens status filter) and forwards
+// the value verbatim as job-type, untrimmed and in its own case, so upstream's 400 for a value
+// that is not a BulkUploadJobType reaches the browser as a 400.
+func TestBulkUploadJobs_UnknownJobTypeIsUpstreams400(t *testing.T) {
+	for _, jobType := range []string{"foo", " DOOH_MULTIPLIER "} {
 		t.Run(jobType, func(t *testing.T) {
-			called := false
+			var got []string
 			upstream := mockUpstream(t, map[string]http.HandlerFunc{
-				"/": func(w http.ResponseWriter, r *http.Request) {
-					called = true
-					w.Write([]byte(mockBulkUploadJobsBody))
+				"/publisher/v1/publishers/42/bulk-upload-jobs": func(w http.ResponseWriter, r *http.Request) {
+					got = r.URL.Query()["job-type"]
+					w.WriteHeader(http.StatusBadRequest)
 				},
 			})
 
@@ -4266,12 +4266,8 @@ func TestBulkUploadJobs_InvalidJobTypeIs400(t *testing.T) {
 			if resp.StatusCode != http.StatusBadRequest {
 				t.Fatalf("status: want 400, got %d", resp.StatusCode)
 			}
-			if called {
-				t.Error("upstream was called for an invalid jobType")
-			}
-			b, _ := io.ReadAll(resp.Body)
-			if !strings.Contains(string(b), "invalid jobType") {
-				t.Errorf("body: want it to mention invalid jobType, got %q", b)
+			if !reflect.DeepEqual(got, []string{jobType}) {
+				t.Errorf("upstream job-type: want [%q], got %q", jobType, got)
 			}
 		})
 	}

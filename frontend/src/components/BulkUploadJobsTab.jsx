@@ -4,7 +4,8 @@ import JobStatusBadge from './JobStatusBadge.jsx'
 import PaginationControls from './PaginationControls.jsx'
 import { tableStyles } from '../styles/tables.js'
 import {
-  JOB_TYPES, DEFAULT_JOB_TYPE, JOB_TYPE_FILTER_OPTIONS, UPLOAD_FILE_TYPES, jobsQuery, createJobBody,
+  JOB_TYPES, DEFAULT_JOB_TYPE, ALL_JOB_TYPES_FILTER, JOB_TYPE_FILTER_OPTIONS, UPLOAD_FILE_TYPES,
+  jobsQuery, createJobBody,
 } from '../utils/bulkUploadJobs.js'
 
 function JobDetailsModal({ job, onClose }) {
@@ -107,7 +108,7 @@ export default function BulkUploadJobsTab({ publisherId }) {
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobsError, setJobsError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
-  const [jobTypeFilter, setJobTypeFilter] = useState('')
+  const [jobTypeFilter, setJobTypeFilter] = useState(ALL_JOB_TYPES_FILTER)
   const jobsLimit = 20
 
   const [jobType, setJobType] = useState(DEFAULT_JOB_TYPE)
@@ -175,8 +176,8 @@ export default function BulkUploadJobsTab({ publisherId }) {
         setUploadFile(null)
         setFileInputKey(k => k + 1)
         // Show the new job whatever the grid was filtered to; the tick covers the case where
-        // the filter and the page were already '' and 1.
-        setJobTypeFilter('')
+        // the filter and the page were already All and 1.
+        setJobTypeFilter(ALL_JOB_TYPES_FILTER)
         setJobsPage(1)
         setRefreshTick(t => t + 1)
       }

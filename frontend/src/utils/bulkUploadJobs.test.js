@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   JOB_TYPES,
   DEFAULT_JOB_TYPE,
+  ALL_JOB_TYPES_FILTER,
   JOB_TYPE_FILTER_OPTIONS,
   UPLOAD_FILE_TYPES,
   jobsQuery,
@@ -15,8 +16,9 @@ describe('job types', () => {
   })
 
   it('starts the filter with "All" and follows it with exactly the two types', () => {
-    expect(JOB_TYPE_FILTER_OPTIONS[0]).toEqual({ value: '', label: 'All job types' })
-    expect(JOB_TYPE_FILTER_OPTIONS.slice(1).map((o) => o.value)).toEqual(JOB_TYPES)
+    expect(ALL_JOB_TYPES_FILTER).toBe('')
+    expect(JOB_TYPE_FILTER_OPTIONS[0]).toEqual({ value: ALL_JOB_TYPES_FILTER, label: 'All job types' })
+    expect(JOB_TYPE_FILTER_OPTIONS.slice(1).map(o => o.value)).toEqual(JOB_TYPES)
     expect(JOB_TYPE_FILTER_OPTIONS).toHaveLength(3)
   })
 })
@@ -45,7 +47,7 @@ describe('jobsQuery', () => {
   const base = { page: 3, limit: 20 }
 
   it('omits jobType for "All"', () => {
-    expect(jobsQuery({ ...base, jobType: '' })).toBe('?page=3&limit=20')
+    expect(jobsQuery({ ...base, jobType: ALL_JOB_TYPES_FILTER })).toBe('?page=3&limit=20')
   })
 
   it('appends each job type', () => {

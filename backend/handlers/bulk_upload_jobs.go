@@ -13,14 +13,6 @@ import (
 
 const maxUploadBytes = 50 << 20 // 50 MB
 
-// listableJobTypes is the allowlist for ListJobs' optional jobType filter (case-sensitive). It
-// mirrors JOB_TYPES in frontend/src/utils/bulkUploadJobs.js: a type added there and not here is
-// answered 400, which the grid shows as "Failed to load bulk upload jobs."
-var listableJobTypes = map[string]bool{
-	"PLACEMENT_DOOH":  true,
-	"DOOH_MULTIPLIER": true,
-}
-
 type taskDto struct {
 	ID                 int64    `json:"id"`
 	TaskDescription    string   `json:"task_description"`
@@ -73,21 +65,14 @@ func (h *BulkUploadJobsHandler) ListJobs(w http.ResponseWriter, r *http.Request)
 
 	page, limit, offset := parsePage(r.URL.Query())
 
-	// Only the two publisher-owned DOOH types the UI offers are forwarded. Upstream would take
-	// any BulkUploadJobType in any case (it upper-cases before valueOf) and answer 400 for the
-	// rest; refusing here narrows it to what the grid can ask for and fails without a round trip.
-	jobType := r.URL.Query().Get("jobType")
-	if jobType != "" && !listableJobTypes[jobType] {
-		http.Error(w, "invalid jobType", http.StatusBadRequest)
-		return
-	}
-
 	params := url.Values{}
 	params.Set("sort", "-id")
 	params.Set("offset", strconv.Itoa(offset))
 	params.Set("limit", strconv.Itoa(limit))
-	// Upstream spells it job-type (hyphen) and silently ignores an unknown parameter name.
-	if jobType != "" {
+	// Forwarded as-is, like the Screens status filter: upstream spells it job-type (hyphen) and
+	// silently ignores an unknown parameter name, and answers 400 for a value that is not a
+	// BulkUploadJobType (after upper-casing it), which the non-200 branch below passes through.
+	if jobType := r.URL.Query().Get("jobType"); jobType != "" {
 		params.Set("job-type", jobType)
 	}
 

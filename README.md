@@ -248,7 +248,7 @@ make rebuild-ui    # rebuild only the frontend container
 | `GET` | `/api/report/status/{reportGenerationId}` | Poll generation status until `FINISHED_OK` |
 | `GET` | `/api/lookup/countries` | Country catalogue for the screen form's Country picker and the DOOH Metadata country filter |
 | `GET` | `/api/lookup/states` | Active states of one country (`country_code`) for the screen form's State picker; each `iso_code` is the value sent as `state_code` |
-| `GET` | `/api/publishers/{publisherId}/bulk-upload-jobs` | List bulk upload jobs for a publisher (`page`, `limit`, `jobType` = `PLACEMENT_DOOH` \| `DOOH_MULTIPLIER`; absent = every type, any other value is a 400) |
+| `GET` | `/api/publishers/{publisherId}/bulk-upload-jobs` | List bulk upload jobs for a publisher (`page`, `limit`, `jobType` = `PLACEMENT_DOOH` \| `DOOH_MULTIPLIER`; absent = every type; forwarded as-is, and the SSP answers 400 for a value that is not one of its job types) |
 | `POST` | `/api/publishers/{publisherId}/bulk-upload-jobs` | Upload a new bulk job file (multipart, max 50 MB; the `body` part's `job_type` is `PLACEMENT_DOOH` or `DOOH_MULTIPLIER`) |
 
 | `GET` | `/api/publishers/{id}/users` | List users for a publisher |
