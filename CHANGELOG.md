@@ -5,6 +5,11 @@
 ### Features
 - New bulk upload jobs can now be created as **DOOH_MULTIPLIER** as well as **PLACEMENT_DOOH**, picked in the form's **Job Type** list. A **DOOH_MULTIPLIER** job accepts a **.csv** file as well as **.xlsx**; changing the job type clears a file already chosen
 - The **Upload Jobs** list has a **Job Type** filter. It starts on **All job types**, and goes back to it after a successful upload so the new job is always listed
+- **Multiplier Source Type** and **Multiplier Vendor** can now be set when creating or editing a screen. The source type is picked from a list (**Unknown**, **Measurement Vendor Provided**, **Publisher Provided** or **Exchange Provided**); a new screen starts with none, and once a screen has one it can be changed but not removed. **Multiplier Vendor** is the measurement vendor's domain, for example `vistarmedia.com`, of at most **255** characters. It is required when the source type is **Measurement Vendor Provided**, and emptying it removes the stored vendor
+
+### Known limitations
+- A screen stored as **Measurement Vendor Provided** with no **Multiplier Vendor** cannot be saved until a vendor is entered or the source type is changed in the same form
+- A screen whose stored **Multiplier Vendor** is not a plain domain such as `vistarmedia.com` cannot be saved until the vendor is corrected or emptied in the same form. The form does not check this itself, so the SSP's error is shown after **Save**
 
 ## 2026-12-15
 

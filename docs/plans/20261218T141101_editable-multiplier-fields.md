@@ -226,13 +226,13 @@
 - [x] run the full suites: `cd frontend && npm test && npm run build` and `cd backend && go test ./...`
 
 ### Task 6: [Final] Update documentation
-- [ ] `AGENTS.md`, Screens selection-mode bullet: reword, not just recount — "plus four keys that are lossless to omit" and the sentence on "the multiplier pair, which is kept" become: `NON_WRITTEN_KEYS` is `PATH_OWNED_KEYS` plus the two read-only names; the multiplier pair is dropped by `softDeleteBody` only (why: a type-1-no-vendor row would fail the batch); the single-screen Save writes the pair. Add a short paragraph on the editable type/vendor rules: no default (an unset type is sent as `null`), no clearing, vendor required for type 1, vendor at most 255 characters counted untrimmed, a type-1-no-vendor row blocked from Save until fixed, and a stored vendor that is not a bare domain failing any Save until corrected
-- [ ] `AGENTS.md`, Country/State bullet: the form's multiplier rows are editable now, not view-modal read-only rows
-- [ ] `AGENTS.md`, Frontend Layout row for `utils/screenStatus.js`: add the new exports — `MULTIPLIER_SOURCE_TYPES`, `VENDOR_MEASURED_SOURCE_TYPE_ID`, `MAX_MULTIPLIER_VENDOR_LENGTH`, `multiplierSourceTypeOptions`, `multiplierSourceTypeLabel`, `multiplierVendorRequired`, `multiplierVendorTooLong`
-- [ ] `README.md` (Screens bullet, line 31): mention that the create/edit form also sets **Multiplier Source Type** and **Multiplier Vendor**
-- [ ] `CHANGELOG.md` (2026-12-18): a Features entry for the editable **Multiplier Source Type** and **Multiplier Vendor**, and Known limitations entries for (a) screens stored as Measurement Vendor Provided with no vendor and (b) screens whose stored vendor is not a plain domain such as `vistarmedia.com`: neither can be saved until the vendor is entered or corrected in the same form
-- [ ] `git rm docs/backlog/multiplier-fields-display-only.md` in the same commit as the fix
-- [ ] move this plan to `docs/plans/completed/`
+- [x] `AGENTS.md`, Screens selection-mode bullet: reword, not just recount — "plus four keys that are lossless to omit" and the sentence on "the multiplier pair, which is kept" become: `NON_WRITTEN_KEYS` is `PATH_OWNED_KEYS` plus the two read-only names; the multiplier pair is dropped by `softDeleteBody` only (why: a type-1-no-vendor row would fail the batch); the single-screen Save writes the pair. Add a short paragraph on the editable type/vendor rules: no default (an unset type is sent as `null`), no clearing, vendor required for type 1, vendor at most 255 characters counted untrimmed, a type-1-no-vendor row blocked from Save until fixed, and a stored vendor that is not a bare domain failing any Save until corrected
+- [x] `AGENTS.md`, Country/State bullet: the form's multiplier rows are editable now, not view-modal read-only rows
+- [x] `AGENTS.md`, Frontend Layout row for `utils/screenStatus.js`: add the new exports — `MULTIPLIER_SOURCE_TYPES`, `VENDOR_MEASURED_SOURCE_TYPE_ID`, `MAX_MULTIPLIER_VENDOR_LENGTH`, `multiplierSourceTypeOptions`, `multiplierSourceTypeLabel`, `multiplierVendorRequired`, `multiplierVendorTooLong`
+- [x] `README.md` (Screens bullet, line 31): mention that the create/edit form also sets **Multiplier Source Type** and **Multiplier Vendor**
+- [x] `CHANGELOG.md` (2026-12-18): a Features entry for the editable **Multiplier Source Type** and **Multiplier Vendor**, and Known limitations entries for (a) screens stored as Measurement Vendor Provided with no vendor and (b) screens whose stored vendor is not a plain domain such as `vistarmedia.com`: neither can be saved until the vendor is entered or corrected in the same form
+- [x] `git rm docs/backlog/multiplier-fields-display-only.md` in the same commit as the fix
+- [x] move this plan to `docs/plans/completed/` (skipped - the exec harness moves the plan after all tasks finish)
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*
